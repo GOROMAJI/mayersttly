@@ -1,0 +1,456 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index c1ab970..04a50fc 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -1,5 +1,13 @@
+ # Изменения
+ 
++## 0.22.0 — 2026-12-16
++
++- Stage 1. Диагностика запуска, пакетное восстановление вкладок и фоновая запись данных. Оптимизированы строки, очистка медиасостояния, кэш значков и частичное обновление интерфейса.
++- Stage 2. Мониторинг ресурсов, управление давлением памяти, жизненный цикл вкладок, ручная и автоматическая выгрузка с защитой страниц и восстановлением прокрутки. Изменены импорт фото (A07) и работа с историей и закладками (A08/A17).
++- Stage 3. Панель ресурсов, профили, игровой режим, палитра команд, облегчённая главная, индикаторы сна, бюджет памяти, Eco и группы вкладок. Аудит Fast Session Restore подтвердил пакетную активацию одной страницы. Библиотека читается до показа окна.
++- Несовместимых изменений JSON нет. Сохраняется версия сессии 1. Переход со старого установщика описан в INSTALL.md.
++- Ограничение A07 на Windows. В аудите 16e JPEG 24 Мп прошёл абсолютный предел 50 МБ, среднее снижение пика 0,297% не достигло цели 30%.
++
+ ## 0.19.3
+ 
+ - Little Moments: GIF до 50 МБ на файл. Новые GIF хранятся как Blob в IndexedDB, старый формат поддерживается.
+diff --git a/Cargo.lock b/Cargo.lock
+index 06d82ce..8a277a1 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -5168,7 +5168,7 @@ checksum = "accd4ea62f7bb7a82fe23066fb0957d48ef677f6eeb8215f372f52e48bb32426"
+ 
+ [[package]]
+ name = "velocity_cef"
+-version = "0.0.0"
++version = "0.22.0"
+ dependencies = [
+  "cef",
+  "objc2 0.6.5",
+diff --git a/INSTALL.md b/INSTALL.md
+new file mode 100644
+index 0000000..e3acd01
+--- /dev/null
++++ b/INSTALL.md
+@@ -0,0 +1,60 @@
++# MayerSttly 0.22.0 для Windows x64
++
++## Скачать
++
++Публичные ссылки будут добавлены после проверки релиза. Ищите файлы в разделе Releases проекта или соберите их по инструкции ниже.
++
++- **MayerSttly-0.22-setup.exe** — установка для текущего пользователя, ярлыки и удаление через Windows.
++- **MayerSttly-0.22-portable-x64.zip** — запуск из отдельной папки с профилем рядом с runtime.
++
++Нужны Windows 10 или новее, x64, локальный диск NTFS и права записи в свою папку. Для программы ориентируйтесь на 500 МБ, оставьте дополнительное место для распаковки, кэша и профиля. При сборке потребуется несколько гигабайт.
++
++Скачивайте файлы только у издателя. Сравните результат `Get-FileHash .\MayerSttly-0.22-setup.exe -Algorithm SHA256` с контрольной суммой из доверенного канала издателя. Для ZIP подставьте его имя. В этом архиве исходников готовые бинарные файлы и их контрольные суммы отсутствуют.
++
++## Установка и первый запуск
++
++1. Закройте браузер. При обновлении сделайте копию профиля. Для перехода с прежней версии сначала прочтите раздел ниже.
++2. Запустите установщик. Оставьте папку `%LOCALAPPDATA%\Programs\MayerSttly`. Права администратора при обычной установке не нужны.
++3. При желании отметьте Create desktop shortcut. После установки выберите Launch MayerSttly или откройте MayerSttly через меню «Пуск».
++4. В новом профиле откроется домашняя страница с адресной строкой и вкладками. В существующем профиле браузер попытается восстановить сохранённую сессию. Проверьте навигацию и сочетание Ctrl+Shift+P для палитры команд.
++
++Ярлыки и кнопка Launch используют `%LOCALAPPDATA%\MayerSttly\User Data`. Открывайте установленную копию через ярлык. При прямом запуске `runtime\velocity_cef.exe` без аргументов программа выберет другой профиль в `{app}\user-data`. Если история оказалась пустой, закройте окно и откройте браузер через «Пуск».
++
++## Переход с 0.19.x и обновление
++
++Старый установщик использовал другой механизм установки. Закрыв браузер, проверьте путь в `%LOCALAPPDATA%\Programs\Mayersttly\profile-path.txt`, если файл существует. Сделайте резервную копию указанной папки. Удалите прежнюю программу штатно, сохранив данные. Наличие этого файла в выбранной папке блокирует установку поверх старого формата. Не стирайте файл вручную ради обхода проверки.
++
++Стандартный старый путь совпадает с путём нового ярлыка без учёта регистра. Если профиль был перенесён или использовался переносной вариант, автоматической миграции нет. При закрытых экземплярах и в той же учётной записи Windows скопируйте содержимое резервной копии в пустой каталог нового профиля до первого запуска. Не смешивайте два профиля. Для проверки нестандартного каталога можно явно передать абсолютный путь снаружи runtime через `--velocity-profile="D:\MyBrowser\user-data"`. Не открывайте один профиль одновременно в разных версиях. Пароли Windows DPAPI привязаны к учётной записи.
++
++При последующих обновлениях через этот Inno Setup закройте программу и запустите новую версию установщика с тем же AppId. Мастер может предложить закрыть приложения, занявшие обновляемые файлы ([CloseApplications](https://jrsoftware.org/ishelp/topic_setup_closeapplications.htm)). Автообновления нет.
++
++## Переносной режим
++
++1. Распакуйте весь ZIP в новую доступную для записи папку, например `C:\Temp\mayer`. Не запускайте программу из окна архива.
++2. Запустите `Start-Portable.cmd` из корня распаковки. Он выдаёт двум группам пакетов Windows права чтения и выполнения только на `runtime`, затем запускает `runtime\velocity_cef.exe`. Это нужно и после повторной распаковки, поскольку ZIP не переносит NTFS ACL. Никогда не храните личные файлы в runtime.
++3. Профиль появится в соседней папке `user-data`. После подготовки прав прямой запуск EXE из этой структуры использует тот же профиль. Для обновления распакуйте программу в новую папку и переносите профиль только при закрытом браузере. Для удаления сохраните user-data отдельно, затем удалите папку переносной версии.
++
++## Удаление установленной версии
++
++Закройте браузер. Откройте «Параметры → Приложения → Установленные приложения» или «Приложения и возможности», выберите MayerSttly → «Удалить». Удаляются установленные файлы и ярлыки. Профиль в LocalAppData сохраняется и будет доступен после повторной установки для того же пользователя. Ярлыки, созданные вручную, и пользовательские файлы могут остаться.
++
++## Сборка из исходников
++
++Нужны Windows PowerShell 5.1+ или PowerShell 7, Rust stable для x86_64-pc-windows-msvc, Visual Studio Build Tools с C++ и Windows SDK, CMake и Ninja. Для EXE установите [Inno Setup 6](https://jrsoftware.org/isdl.php). Без него скрипт выдаст предупреждение и подготовит ZIP. Сборку запускайте обычным пользователем из короткого локального пути, например C:\src\mayersttly.
++
++~~~powershell
++Set-Location C:\src\mayersttly
++.\build.ps1
++~~~
++
++Скрипт собирает пакет velocity_cef в release с --locked, берёт DLL из результата Cargo, находит дистрибутив по OUT_DIR или CEF_PATH и использует bootstrap.exe из CEF. Не включайте cef/dox для релиза. Для первой сборки может понадобиться доступ к сети. При ручной настройке CEF_PATH используйте совместимый каталог CEF или его кэш согласно sys/build.rs и ENGINE.json. Если в пути встречаются проблемы с winres, переместите исходники и каталог сборки в короткий путь без пробелов.
++
++Результаты в dist — staging, staging.csv с размерами, переносной ZIP и при наличии ISCC установщик. SHA-256 выводятся в консоли. При повторном запуске staging и одноимённые артефакты пересоздаются. Не храните рабочие данные в dist. Если компиляция установщика завершилась ошибкой, не публикуйте частичный EXE.
++
++## Ограничения и диагностика
++
++- Установщик не подписан. [Microsoft Defender SmartScreen](https://learn.microsoft.com/en-us/windows/security/operating-system-security/virus-and-threat-protection/microsoft-defender-smartscreen/) может предупредить о неизвестном приложении. Только если вы проверили происхождение и SHA-256 и доверяете файлу, в диалоге могут быть доступны More info → Run anyway. Если источник сомнителен, есть обнаружение вредоносного ПО или действует запрет организации, остановитесь. Не отключайте защиту.
++- При подозрении на ложное срабатывание антивируса проверьте хэш и передайте сведения издателю или поставщику антивируса. Не добавляйте папку браузера целиком в исключения.
++- Running in sandbox mode requires bootstrap.exe — перепроверьте распаковку. Имя velocity_cef.exe должно принадлежать копии CEF bootstrap.exe. DLL берётся из Cargo. Не заменяйте bootstrap одноимённым EXE Cargo.
++- При ошибке прав runtime заново распакуйте ZIP в чистый локальный каталог NTFS и запустите Start-Portable.cmd либо повторите установку. Не отключайте sandbox. Для диагностики установщика проверьте журнал Setup в %TEMP%.
++- Нет назначения браузером по умолчанию, привязки .html/.htm, регистрации схемы URL, цифровой подписи и автоматического обновления.
+diff --git a/README.md b/README.md
+index b9f6edc..b35a879 100644
+--- a/README.md
++++ b/README.md
+@@ -4,13 +4,17 @@
+ 
+ Браузер с открытым исходным кодом, терминальным интерфейсом и живыми пиксельными сценами. Оболочка написана на Rust, веб-страницы обрабатывает Chromium через CEF.
+ 
+-**Статус: версия разработки 0.19.3 · Windows x64.** Подготовлен локальный Windows Setup 0.19.3 (кандидат для проверки); публичный бинарный релиз пока не опубликован. Готовые бинарные файлы в этот архив исходников не входят. Это ещё не версия 1.0; сборка на чистой машине требует проверки.
++**MayerSttly 0.22.0 · Windows x64** · CEF 158.0.7
++
++## Скачать и установить
++
++[Установка, переносной запуск и сборка 0.22](INSTALL.md). В архиве исходников нет готовых бинарных файлов. Для сборки запустите в корне репозитория .\build.ps1.
+ 
+ Оформление главной, сцены и фото/GIF: **Настройки → Оформление → Сцены и виджеты**.
+ 
+ Мини-плеер показывает музыку из открытых совместимых вкладок: обложку, исполнителя, паузу и переключение треков, если сервис передал обработчики Media Session. Обычные HTML audio/video поддерживают паузу/продолжение. Видео/GIF-баннер плеера сохраняется локально; настройка — в «Сцены и виджеты → Твой саундтрек». Совместимость с каждым сервисом и авторизованным аккаунтом пока не проверена.
+ 
+-Закрепление — правой кнопкой по вкладке или Ctrl+Shift+P, изменение порядка — перетаскиванием или Ctrl+Shift+←/→. До 12 своих ссылок на главной настраиваются в оформлении. Setup обновляет распознанную установленную копию без удаления, сохраняя профиль.
++Закрепление — правой кнопкой по вкладке или Ctrl+Shift+D, изменение порядка — перетаскиванием или Ctrl+Shift+←/→. До 12 своих ссылок на главной настраиваются в оформлении.
+ 
+ **Известное ограничение музыки:** текущий CEF поддерживает MP3/Opus, но не AAC и Widevine. Полное воспроизведение Spotify/Яндекс Музыки не исправлено; диагностика доступна в настройках плеера. GIF-баннер плеера — до 50 МиБ. Результаты замеров и ограничения: [EVOLUTION-0.19-RESULTS.md](EVOLUTION-0.19-RESULTS.md).
+ 
+@@ -57,7 +61,7 @@ DRM и сетевые автообновления не реализованы.
+ ## Сборка и участие
+ 
+ - [Сборка Windows и запуск](docs/BUILD.md)
+-- [Сборка установщика](packaging/installer/README.md)
++- [Сборка 0.22 и Inno Setup](INSTALL.md)
+ - [Следующие шаги к релизу](ROADMAP.md)
+ - [Участие в разработке](CONTRIBUTING.md)
+ - [Сообщения об уязвимостях](SECURITY.md)
+diff --git a/Start-Portable.cmd b/Start-Portable.cmd
+new file mode 100644
+index 0000000..4a8fdbd
+--- /dev/null
++++ b/Start-Portable.cmd
+@@ -0,0 +1,15 @@
++@echo off
++setlocal DisableDelayedExpansion
++set "RT=%~dp0runtime"
++if not exist "%RT%\velocity_cef.exe" goto failed
++if not exist "%RT%\libcef.dll" goto failed
++if exist "%RT%\user-data" goto failed
++if exist "%RT%\Default" goto failed
++"%SystemRoot%\System32\icacls.exe" "%RT%" /grant "*S-1-15-2-1:(OI)(CI)(RX)" "*S-1-15-2-2:(OI)(CI)(RX)" /T /Q /L >nul
++if errorlevel 1 goto failed
++start "" /D "%RT%" "%RT%\velocity_cef.exe" --velocity-profile="%~dp0user-data"
++exit /b 0
++:failed
++echo Cannot prepare CEF. Extract the entire ZIP into a new writable NTFS folder. See INSTALL.md.
++pause
++exit /b 1
+diff --git a/build.ps1 b/build.ps1
+new file mode 100644
+index 0000000..05a3694
+--- /dev/null
++++ b/build.ps1
+@@ -0,0 +1,205 @@
++#requires -Version 5.1
++[CmdletBinding()]
++param()
++$ErrorActionPreference = 'Stop'
++Set-StrictMode -Version 2
++
++function Assert-ReleaseFile([string]$Path) {
++    if (!(Test-Path -LiteralPath $Path -PathType Leaf) -or (Get-Item -LiteralPath $Path).Length -eq 0) {
++        throw "Missing or empty release file: $Path"
++    }
++}
++function Assert-PlainTree([string]$Path) {
++    $item = Get-Item -LiteralPath $Path -Force
++    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Link refused: $Path" }
++    if ($item.PSIsContainer) {
++        if ($item.Name -in 'user-data','User Data','Default','profile') { throw "Profile refused: $Path" }
++        foreach ($child in Get-ChildItem -LiteralPath $Path -Force) { Assert-PlainTree $child.FullName }
++    }
++}
++function Show-Artifact([string]$Path) {
++    Assert-ReleaseFile $Path
++    Write-Host "$Path  $((Get-Item -LiteralPath $Path).Length) bytes  SHA-256 $((Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash)"
++}
++function Find-CefDistribution([string]$OutDir, [string]$Release, [string]$CefVersion) {
++    $locations = @()
++    if ($OutDir) {
++        $output = Join-Path (Split-Path $OutDir -Parent) 'output'
++        if (Test-Path -LiteralPath $output) {
++            foreach ($line in Get-Content -LiteralPath $output -Encoding UTF8) {
++                if ($line -match '^cargo::metadata=CEF_DIR=(.+)$') { $locations += $Matches[1] }
++            }
++        }
++        $locations += Join-Path $OutDir 'cef_windows_x86_64'
++    }
++    if ($env:CEF_PATH) {
++        $locations += Join-Path $env:CEF_PATH "$CefVersion\cef_windows_x86_64"
++        $locations += Join-Path $env:CEF_PATH 'cef_windows_x86_64'
++        $locations += $env:CEF_PATH
++    }
++    if (!$OutDir -and !$env:CEF_PATH) {
++        $found = @(Get-ChildItem -Path "$Release\build\cef-dll-sys-*\out\cef_windows_x86_64","$Release\build\cef-dll-sys\*\out\cef_windows_x86_64" -Directory -ErrorAction SilentlyContinue)
++        if ($found.Count -gt 1) { throw 'Ambiguous CEF distribution. Set CEF_PATH.' }
++        if ($found.Count) { $locations += $found[0].FullName }
++    }
++    foreach ($path in $locations) {
++        foreach ($dir in @($path,(Join-Path $path 'Release'))) {
++            if ((Test-Path -LiteralPath "$dir\libcef.dll") -and (Test-Path -LiteralPath "$dir\bootstrap.exe")) {
++                return (Resolve-Path -LiteralPath $dir).Path
++            }
++        }
++    }
++    throw 'CEF distro not found. Run cargo build first or check CEF_PATH (libcef.dll and bootstrap.exe required).'
++}
++function Copy-DistributionFile([string]$Name, [bool]$Required) {
++    foreach ($dir in $sources) {
++        $file = Join-Path $dir $Name
++        if (Test-Path -LiteralPath $file -PathType Leaf) {
++            Assert-ReleaseFile $file
++            Copy-Item -LiteralPath $file -Destination $staging
++            return
++        }
++    }
++    if ($Required) { throw "Missing CEF file: $Name" }
++}
++
++Push-Location -LiteralPath $PSScriptRoot
++try {
++    foreach ($path in 'Cargo.toml','Cargo.lock','examples\cefsimple\Cargo.toml','ENGINE.json','assets\home.html','installer.iss','Start-Portable.cmd') {
++        Assert-ReleaseFile $path
++    }
++    $toml = Get-Content -LiteralPath 'examples\cefsimple\Cargo.toml' -Raw
++    if ($toml -notmatch '(?m)^version\s*=\s*"(\d+\.\d+\.\d+)"') { throw 'Missing app version' }
++    $version = $Matches[1]
++    $label = $version -replace '^(\d+\.\d+)\.0$','$1'
++    $engine = Get-Content -LiteralPath ENGINE.json -Raw | ConvertFrom-Json
++    if (!(Get-Command cargo -ErrorAction SilentlyContinue)) { throw 'Install Rust MSVC x64 and put cargo in PATH.' }
++    $dll = $null
++    $cefOut = $null
++    $previousEncoding = [Console]::OutputEncoding
++    try {
++        [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
++        & cargo build --release --locked -p velocity_cef --message-format=json-render-diagnostics | ForEach-Object {
++            $eventData = $_ | ConvertFrom-Json
++            if ($eventData.reason -eq 'build-script-executed' -and $eventData.package_id -match 'cef-dll-sys') {
++                $cefOut = $eventData.out_dir
++            }
++            if ($eventData.reason -eq 'compiler-artifact' -and $eventData.target.name -eq 'velocity_cef') {
++                foreach ($file in $eventData.filenames) {
++                    if ([IO.Path]::GetFileName($file) -eq 'velocity_cef.dll') { $dll = $file }
++                }
++            }
++        }
++        if ($LASTEXITCODE -ne 0) { throw "Cargo build failed (exit $LASTEXITCODE)." }
++    } finally { [Console]::OutputEncoding = $previousEncoding }
++    if (!$dll) { throw 'Cargo did not produce velocity_cef.dll (expected x64 Windows cdylib).' }
++    Assert-ReleaseFile $dll
++    $cef = Find-CefDistribution $cefOut (Split-Path $dll -Parent) $engine.cef
++    Write-Host "CEF: $cef"
++    $sources = @($cef)
++    if ((Split-Path $cef -Leaf) -eq 'Release') {
++        $parent = Split-Path $cef -Parent
++        $sources += Join-Path $parent 'Resources'
++        $sources += $parent
++    }
++    $dist = Join-Path $PSScriptRoot 'dist'
++    if (Test-Path -LiteralPath $dist) {
++        if ((Get-Item -LiteralPath $dist -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Refusing linked dist' }
++    } else { New-Item -ItemType Directory -Path $dist | Out-Null }
++    $staging = Join-Path $dist 'staging'
++    if (Test-Path -LiteralPath $staging) {
++        Assert-PlainTree $staging
++        if ((Resolve-Path -LiteralPath $staging).Path -ne "$PSScriptRoot\dist\staging") { throw 'Unexpected staging path' }
++        Remove-Item -LiteralPath $staging -Force -Recurse
++    }
++    New-Item -ItemType Directory -Path $staging | Out-Null
++    Copy-Item -LiteralPath $dll -Destination $staging
++    Copy-Item -LiteralPath "$cef\bootstrap.exe" -Destination "$staging\velocity_cef.exe"
++    if (Test-Path -LiteralPath "$cef\bootstrap.exe.manifest") {
++        Copy-Item -LiteralPath "$cef\bootstrap.exe.manifest" -Destination "$staging\velocity_cef.exe.manifest"
++    }
++    foreach ($name in 'libcef.dll','chrome_elf.dll','icudtl.dat','resources.pak','v8_context_snapshot.bin','chrome_100_percent.pak','chrome_200_percent.pak','LICENSE.txt') {
++        Copy-DistributionFile $name $true
++    }
++    foreach ($name in 'snapshot_blob.bin','d3dcompiler_47.dll','dxcompiler.dll','dxil.dll','vulkan-1.dll','vk_swiftshader.dll','vk_swiftshader_icd.json','CREDITS.html','libEGL.dll','libGLESv2.dll','chrome.dll','chrome_crashpad_handler.exe') {
++        Copy-DistributionFile $name $false
++    }
++    foreach ($name in 'locales','swiftshader') {
++        foreach ($dir in $sources) {
++            if (Test-Path -LiteralPath "$dir\$name" -PathType Container) {
++                Assert-PlainTree "$dir\$name"
++                Copy-Item -LiteralPath "$dir\$name" -Destination $staging -Recurse -Force
++                break
++            }
++        }
++    }
++    Assert-PlainTree "$PSScriptRoot\assets"
++    Copy-Item -LiteralPath 'assets' -Destination $staging -Recurse -Force
++    Copy-Item -LiteralPath 'ENGINE.json','VELOCITY-LICENSE','LICENSE-APACHE','LICENSE-MIT' -Destination $staging
++    foreach ($name in 'velocity_cef.exe','velocity_cef.dll','libcef.dll','assets\home.html','assets\dashboard.js','assets\player.js','assets\home-lite.html','assets\quicklinks.js','locales\en-US.pak') {
++        Assert-ReleaseFile "$staging\$name"
++    }
++    foreach ($name in 'velocity_cef.exe','velocity_cef.dll','libcef.dll') {
++        $reader = [IO.BinaryReader]::new([IO.File]::OpenRead("$staging\$name"))
++        try {
++            $reader.BaseStream.Position = 60
++            $reader.BaseStream.Position = $reader.ReadUInt32()
++            if ($reader.ReadUInt32() -ne 17744 -or $reader.ReadUInt16() -ne 0x8664) { throw "Invalid x64 PE: $name" }
++        } finally { $reader.Dispose() }
++    }
++    if ((Get-FileHash -LiteralPath "$cef\bootstrap.exe").Hash -ne (Get-FileHash -LiteralPath "$staging\velocity_cef.exe").Hash) { throw 'Bootstrap mismatch' }
++    Assert-PlainTree $staging
++    $files = @(Get-ChildItem -LiteralPath $staging -File -Force -Recurse | Sort-Object FullName)
++    $inventory = foreach ($item in $files) {
++        $relative = $item.FullName.Substring($staging.Length+1)
++        Write-Host ('{0,12}  {1}' -f $item.Length,$relative)
++        [pscustomobject]@{Path=$relative; Bytes=$item.Length}
++    }
++    $inventory | Export-Csv -LiteralPath "$dist\staging.csv" -NoTypeInformation -Encoding UTF8
++    Write-Host "$($files.Count) files, $(($files | Measure-Object Length -Sum).Sum) bytes"
++    $zip = "$dist\MayerSttly-$label-portable-x64.zip"
++    $setup = "$dist\MayerSttly-$label-setup.exe"
++    foreach ($artifact in $zip,$setup) {
++        if (Test-Path -LiteralPath $artifact) {
++            Assert-PlainTree $artifact
++            if (!(Test-Path -LiteralPath $artifact -PathType Leaf)) { throw "Expected file: $artifact" }
++            Remove-Item -LiteralPath $artifact -Force
++        }
++    }
++    Add-Type -AssemblyName System.IO.Compression.FileSystem
++    $archive = [IO.Compression.ZipFile]::Open($zip,'Create')
++    try {
++        foreach ($item in $files) {
++            $entry = 'runtime/' + $item.FullName.Substring($staging.Length+1).Replace('\','/')
++            [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive,$item.FullName,$entry) | Out-Null
++        }
++        foreach ($name in 'Start-Portable.cmd','INSTALL.md') {
++            [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive,"$PSScriptRoot\$name",$name) | Out-Null
++        }
++    } finally { $archive.Dispose() }
++    $archive = [IO.Compression.ZipFile]::OpenRead($zip)
++    try {
++        if ($archive.Entries.Count -ne ($files.Count+2)) { throw 'Incomplete portable ZIP' }
++        foreach ($item in $files) {
++            $entry = $archive.GetEntry('runtime/' + $item.FullName.Substring($staging.Length+1).Replace('\','/'))
++            if (!$entry -or $entry.Length -ne $item.Length) { throw "ZIP mismatch: $item" }
++        }
++    } finally { $archive.Dispose() }
++    Write-Host "MayerSttly $version | staging $staging"
++    Show-Artifact $zip
++    $compiler = Get-Command ISCC.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
++    $iscc = if ($compiler) { $compiler.Source } else {
++        @("$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe","${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe","$env:ProgramFiles\Inno Setup 6\ISCC.exe") |
++            Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
++    }
++    if ($iscc) {
++        & $iscc "/DAppVersion=$label" "/DProductVersion=$version" "$PSScriptRoot\installer.iss"
++        if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed (exit $LASTEXITCODE)." }
++        Show-Artifact $setup
++    } else { Write-Warning 'Install Inno Setup 6 to create setup installer. Portable zip ready.' }
++    Write-Host "Manual test: Expand-Archive -LiteralPath '$zip' -DestinationPath .\test-022"
++    Write-Host 'Run .\test-022\Start-Portable.cmd and follow INSTALL.md.'
++} catch {
++    [Console]::Error.WriteLine("MayerSttly release failed: $($_.Exception.Message)")
++    exit 1
++} finally { Pop-Location }
+diff --git a/examples/cefsimple/Cargo.toml b/examples/cefsimple/Cargo.toml
+index 4b2a87d..27afab2 100644
+--- a/examples/cefsimple/Cargo.toml
++++ b/examples/cefsimple/Cargo.toml
+@@ -1,5 +1,6 @@
+ [package]
+ name = "velocity_cef"
++version = "0.22.0"
+ edition = "2024"
+ publish = false
+ 
+diff --git a/installer.iss b/installer.iss
+new file mode 100644
+index 0000000..d09a62e
+--- /dev/null
++++ b/installer.iss
+@@ -0,0 +1,77 @@
++#ifndef AppVersion
++  #define AppVersion "0.22"
++#endif
++#ifndef ProductVersion
++  #define ProductVersion "0.22.0"
++#endif
++
++[Setup]
++AppId={{8BDA9DA3-6457-4F86-9BF2-6FF39A596D63}
++AppName=MayerSttly
++AppVersion={#AppVersion}
++AppVerName=MayerSttly {#AppVersion}
++VersionInfoVersion={#ProductVersion}.0
++AppPublisher=MayerSttly
++DefaultDirName={localappdata}\Programs\MayerSttly
++DefaultGroupName=MayerSttly
++DisableProgramGroupPage=auto
++DisableReadyMemo=no
++OutputDir=dist
++OutputBaseFilename=MayerSttly-{#AppVersion}-setup
++SetupIconFile=assets\mayersttly.ico
++UninstallDisplayIcon={app}\runtime\velocity_cef.exe
++Compression=lzma2/ultra64
++SolidCompression=yes
++PrivilegesRequired=lowest
++ArchitecturesAllowed=x64
++ArchitecturesInstallIn64BitMode=x64
++WizardStyle=modern
++MinVersion=10.0
++SetupLogging=yes
++CloseApplications=yes
++RestartApplications=no
++
++[Languages]
++Name: "english"; MessagesFile: "compiler:Default.isl"
++
++[Tasks]
++Name: "desktopicon"; Description: "Create desktop shortcut"; GroupDescription: "Additional icons:"; Flags: unchecked
++
++[Files]
++Source: "dist\staging\*"; DestDir: "{app}\runtime"; Flags: recursesubdirs createallsubdirs ignoreversion
++
++[Icons]
++Name: "{group}\MayerSttly"; Filename: "{app}\runtime\velocity_cef.exe"; Parameters: "--velocity-profile=""{localappdata}\MayerSttly\User Data"""; WorkingDir: "{app}\runtime"
++Name: "{group}\Uninstall MayerSttly"; Filename: "{uninstallexe}"
++Name: "{autodesktop}\MayerSttly"; Filename: "{app}\runtime\velocity_cef.exe"; Parameters: "--velocity-profile=""{localappdata}\MayerSttly\User Data"""; WorkingDir: "{app}\runtime"; Tasks: desktopicon
++
++[Run]
++Filename: "{app}\runtime\velocity_cef.exe"; Parameters: "--velocity-profile=""{localappdata}\MayerSttly\User Data"""; WorkingDir: "{app}\runtime"; Description: "Launch MayerSttly"; Flags: nowait postinstall skipifsilent
++
++; No UninstallDelete. Only installed files are managed.
++[Code]
++function PrepareToInstall(var NeedsRestart: Boolean): String;
++begin
++  Result := '';
++  if FileExists(ExpandConstant('{app}\profile-path.txt')) then
++    Result := 'Legacy installation detected. Back up the profile and uninstall the legacy program without deleting user data first.';
++  if DirExists(ExpandConstant('{app}\runtime\user-data')) or
++     DirExists(ExpandConstant('{app}\runtime\Default')) then
++    Result := 'The runtime contains user data. Select a clean installation directory.';
++end;
++
++procedure CurStepChanged(CurStep: TSetupStep);
++var
++  Code: Integer;
++  Params: String;
++begin
++  if CurStep = ssPostInstall then
++  begin
++    Params := '"' + ExpandConstant('{app}\runtime') +
++      '" /grant *S-1-15-2-1:(OI)(CI)(RX) *S-1-15-2-2:(OI)(CI)(RX) /T /Q /L';
++    if not Exec(ExpandConstant('{sys}\icacls.exe'), Params, '', SW_HIDE, ewWaitUntilTerminated, Code) then
++      RaiseException('Could not start icacls for the CEF runtime.');
++    if Code <> 0 then
++      RaiseException('CEF runtime permissions failed. Check the installation log before launching.');
++  end;
++end;

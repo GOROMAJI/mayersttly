@@ -1,0 +1,49 @@
+/* Living pixel scenes; eight genuine character frames, bounded ambient layers. */
+.actor{--frame:140px;width:var(--frame);height:187px;flex-shrink:0;background-size:calc(var(--frame)*4) 100%;background-repeat:no-repeat;image-rendering:pixelated;filter:brightness(.88);animation:actor-idle 5.2s steps(4,end) infinite}
+.actor-her{height:182px;background-image:url('mascot-her-idle.png');animation-duration:6.4s;animation-delay:-.5s}
+.actor-him{background-image:url('mascot-him-idle.png');animation-delay:-2.1s}
+.camp{width:410px;isolation:isolate}
+.camp:before{content:'';position:absolute;inset:30px -20px -8px;z-index:-1;background:#be753c;opacity:.035;clip-path:polygon(15% 40%,40% 40%,40% 20%,60% 20%,60% 40%,85% 40%,85% 100%,15% 100%);animation:firelight 1.6s steps(8,end) infinite}
+@keyframes actor-idle{to{background-position:calc(var(--frame)*-4) 0}}
+@keyframes firelight{0%,100%{opacity:.025}25%{opacity:.07}50%{opacity:.04}75%{opacity:.09}}
+.sky-code{inset:0;line-height:1.6;opacity:1;animation:none;transform:none;font-size:11px}
+.sky-line{position:absolute;white-space:pre;color:#baa0bc;text-shadow:2px 2px #0a0b13;opacity:0;animation:sky-arrival 7.5s steps(15,end) forwards}
+.slot-0{left:5%;top:10%}.slot-1{right:7%;top:16%}.slot-2{left:6%;top:29%}.slot-3{right:5%;top:36%}.slot-4{left:24%;top:5%}.slot-5{right:23%;top:7%}
+@keyframes sky-arrival{0%{opacity:0;clip-path:inset(0 100% 0 0);transform:translateY(4px)}15%{opacity:.5;clip-path:inset(0 0 0 0)}65%{opacity:.5;transform:translateY(0)}85%{opacity:.2}100%{opacity:0;transform:translateY(-8px)}}.mist,.embers{display:none;position:absolute;pointer-events:none}
+.mist{display:block;left:-20%;right:-20%;bottom:4%;height:100px;background:url('mist-pixel.svg') repeat-x;background-size:768px 144px;image-rendering:pixelated;animation:mist-drift 32s steps(128,end) infinite alternate;opacity:.55}
+[data-scene=terminal] .mist{display:none}
+@keyframes mist-drift{to{transform:translateX(64px)}}
+.embers{left:50%;bottom:100px;width:60px;height:110px;transform:translateX(-50%)}
+[data-scene=camp] .embers{display:block}
+.embers i{position:absolute;bottom:0;left:28px;width:2px;height:3px;background:#d7a278;animation:ember-rise 3.2s steps(24,end) infinite}
+.embers i:nth-child(2){left:16px;animation-delay:-.8s}.embers i:nth-child(3){left:38px;animation-delay:-1.6s}.embers i:nth-child(4){left:22px;animation-delay:-2.4s}
+@keyframes ember-rise{0%{opacity:0;transform:translate(0,0)}20%{opacity:.8}70%{opacity:.4}100%{opacity:0;transform:translate(10px,-95px)}}
+/* Upper body of the original detailed mascot{left:83.65%;top:52.25%;width:2.9%;height:7.7%;overflow:hidden;object-fit:initial;isolation:isolate;animation:window-visit 19s steps(1,end) infinite}.still .embers,.still .sky-code{display:none!important}
+.still .mist{opacity:.25}.still .actor{background-position:0 0!important}
+.paused *{animation-play-state:paused!important}
+@media(max-height:700px){.actor{--frame:105px;height:140px}.actor-her{height:137px}.camp{width:310px}.embers{bottom:80px;height:80px}}
+@media(max-width:900px){.scenery .camp{opacity:.85}.sky-line{font-size:9px}.slot-2,.slot-3{top:12%}}
+@media(prefers-reduced-motion:reduce){.embers,.sky-code{display:none!important}.actor{background-position:0 0!important}}
+/* Pause pseudo-element effects as well as ordinary elements. */
+.still *::before,.still *::after,.paused *::before,.paused *::after{animation-play-state:paused!important}
+@media(prefers-reduced-motion:reduce){*::before,*::after{animation:none!important;transition:none!important}}
+
+/* Eight genuine inbetween poses per character; atlas is 8 columns by 2 rows. */
+.actor{background-image:url('mascots-idle-8.png');background-size:800% 200%;animation:actor-idle-eight 2.4s steps(1,end) infinite;}
+.actor-her{height:187px;--actor-row:0%;animation-delay:-.3s}
+.actor-him{--actor-row:100%;animation-delay:-1.2s}
+@keyframes actor-idle-eight{
+0%,100%{background-position:0% var(--actor-row)}
+12.5%{background-position:14.285714% var(--actor-row)}
+25%{background-position:28.571429% var(--actor-row)}
+37.5%{background-position:42.857143% var(--actor-row)}
+50%{background-position:57.142857% var(--actor-row)}
+62.5%{background-position:71.428571% var(--actor-row)}
+75%{background-position:85.714286% var(--actor-row)}
+87.5%{background-position:100% var(--actor-row)}
+}
+.still .actor{background-position:0 var(--actor-row)!important}
+@media(prefers-reduced-motion:reduce){.actor{background-position:0 var(--actor-row)!important}}
+
+.fire{background-size:512px 80px;animation:pixel-fire-eight .8s steps(8,end) infinite}
+@keyframes pixel-fire-eight{to{background-position:-512px 0}}

@@ -1,0 +1,33 @@
+<!doctype html><meta charset="utf-8"><title>Stage 2 High</title>
+<canvas width="512" height="512"></canvas><img width="320" height="180" alt="">
+<script>
+const blocks = [];
+window.grow = mib => {
+  if (!Number.isInteger(mib) || mib < 0 || blocks.length + mib > 80) throw Error("Allocation limit");
+  for (let i=0; i<mib; i++) blocks.push(new Uint8Array(1048576).fill(42));
+  return blocks.length;
+};
+const gl = document.querySelector("canvas").getContext("webgl");
+if (gl) {
+  gl.clearColor(.15,.45,.75,1);
+  gl.clear(gl.COLOR_BUFFER_BIT);
+}
+const list = document.createElement("section");
+for(let i=0;i<1200;i++) {
+  const card = document.createElement("article");
+  card.textContent = "Local fixture "+i;
+  list.append(card);
+}
+document.body.append(list);
+for(let i=0;i<3;i++) {
+  const frame = document.createElement("iframe");
+  frame.srcdoc = "<p>Local frame "+i+"</p>";
+  document.body.append(frame);
+}
+window.onload = async () => {
+  const img = document.querySelector("img");
+  img.src = "/4k.png";
+  await img.decode();
+  window.fixtureReady = img.naturalWidth===3840 && img.naturalHeight===2160 && frames.length===3;
+};
+</script>

@@ -1,0 +1,577 @@
+diff --git a/assets/dashboard.js b/assets/dashboard.js
+index 53b30ea..8c1e025 100644
+--- a/assets/dashboard.js
++++ b/assets/dashboard.js
+@@ -4,7 +4,7 @@
+  const $=id=>document.getElementById(id),KEY='mayersttly.dashboard.v1',WELCOME='mayersttly.welcome.v1';
+  const defaults={clock:true,photo:true,clockStyle:'digital',clockFont:'code',titleStyle:'cycle',photos:[],photoIndex:0};
+  function jpeg(p){return typeof p==='string'&&p.length<=220000&&/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(p);}
+- function photoSource(p){return typeof p==='string'?p:p?.type==='gif'?(motionToggle.checked&&!reduced.matches&&!document.hidden&&config.photo?(p.id?gifUrls.get(p.id)||p.poster:p.data):p.poster):'background-camp-pixel.png';}
++ function photoSource(p){return typeof p==='string'?p:p?.type==='gif'?(!gameModeActive&&motionToggle.checked&&!reduced.matches&&!document.hidden&&config.photo?(p.id?gifUrls.get(p.id)||p.poster:p.data):p.poster):'background-camp-pixel.png';}
+  function normalize(value){
+   const c={...defaults};if(!value||typeof value!=='object')return c;
+   for(const key of ['clock','photo'])if(typeof value[key]==='boolean')c[key]=value[key];
+@@ -31,7 +31,7 @@
+  function photoDb(){return new Promise((resolve,reject)=>{const r=indexedDB.open('mayersttly.photos',1);r.onupgradeneeded=()=>r.result.createObjectStore('gifs');r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});}
+  async function gifStore(mode,id,blob){const db=await photoDb();try{return await new Promise((resolve,reject)=>{const tx=db.transaction('gifs',mode==='get'?'readonly':'readwrite'),store=tx.objectStore('gifs'),r=mode==='get'?store.get(id):mode==='put'?store.put(blob,id):store.delete(id);let value;r.onsuccess=()=>value=r.result;tx.oncomplete=()=>resolve(value);tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error||new Error('Хранилище недоступно'));});}finally{db.close();}}
+  function releaseGifs(){gifEpoch++;gifLoading='';for(const url of gifUrls.values())URL.revokeObjectURL(url);gifUrls.clear();}
+- function loadSelectedGif(){const photo=config.photos[config.photoIndex],id=motionToggle.checked&&!reduced.matches&&!document.hidden&&config.photo?photo?.id:null;
++ function loadSelectedGif(){const photo=config.photos[config.photoIndex],id=!gameModeActive&&motionToggle.checked&&!reduced.matches&&!document.hidden&&config.photo?photo?.id:null;
+   if(!id){if(gifLoading||gifUrls.size)releaseGifs();return;}
+   if(gifUrls.has(id)||gifLoading===id)return;releaseGifs();gifLoading=id;const epoch=gifEpoch;
+   gifStore('get',id).then(blob=>{if(epoch!==gifEpoch)return;gifLoading='';if(blob instanceof Blob&&blob.type==='image/gif'&&blob.size<=50*1024*1024){gifUrls.set(id,URL.createObjectURL(blob));renderPhotos();}}).catch(()=>{if(epoch===gifEpoch){gifLoading='';$('widget-status').textContent='Не удалось прочитать GIF из профиля.';}});
+@@ -41,7 +41,7 @@
+   loadSelectedGif();
+   const img=$('widget-photo'),source=photoSource(config.photos[config.photoIndex]);if(img.getAttribute('src')!==source)img.src=source;img.alt=config.photos.length?'Твоя фотография':'Пиксельный ночной лес';
+   $('photo-next').hidden=config.photos.length<2;
+-  const library=$('photo-library'),mode=motionToggle.checked&&!reduced.matches&&!document.hidden&&config.photo;if(config.photoIndex===photoKey.index&&mode===photoKey.mode&&config.photos.length===photoKey.items.length&&config.photos.every((item,i)=>item===photoKey.items[i]))return;photoKey={items:[...config.photos],mode,index:config.photoIndex};library.replaceChildren();
++  const library=$('photo-library'),mode=!gameModeActive&&motionToggle.checked&&!reduced.matches&&!document.hidden&&config.photo;if(config.photoIndex===photoKey.index&&mode===photoKey.mode&&config.photos.length===photoKey.items.length&&config.photos.every((item,i)=>item===photoKey.items[i]))return;photoKey={items:[...config.photos],mode,index:config.photoIndex};library.replaceChildren();
+   config.photos.forEach((source,index)=>{const item=document.createElement('div');item.className='photo-item';const image=document.createElement('img');image.src=source?.id?source.poster:photoSource(source);image.alt='Фотография '+(index+1);const choose=document.createElement('button');choose.type='button';choose.className='photo-choose';choose.setAttribute('aria-label','Показать фотографию '+(index+1));choose.setAttribute('aria-pressed',String(index===config.photoIndex));choose.append(image);choose.addEventListener('click',()=>{config.photoIndex=index;save();renderPhotos();});const remove=document.createElement('button');remove.type='button';remove.textContent='×';remove.setAttribute('aria-label','Удалить фотографию '+(index+1));remove.addEventListener('click',()=>{const removed=config.photos[index];config.photos.splice(index,1);config.photoIndex=0;if(save()&&removed?.id)gifStore('delete',removed.id).catch(()=>{});renderPhotos();});item.append(choose,remove);library.append(item);});
+  }
+  function render(){
+@@ -148,7 +148,7 @@
+  const credits=[['en','made by goro'],['ru','создано goro'],['fr','créé par goro'],['es','hecho por goro'],['de','von goro gemacht'],['ja','goro が制作'],['ko','goro 제작'],['pt','feito por goro'],['it','creato da goro'],['uk','створено goro']];
+  function maker(){
+   clearTimeout(makerTimer);makerTimer=0;
+-  if(!welcome.open||document.hidden||!motionToggle.checked||reduced.matches)return;
++  if(!welcome.open||document.hidden||gameModeActive||!motionToggle.checked||reduced.matches)return;
+   makerTimer=setTimeout(()=>{makerIndex=(makerIndex+1)%credits.length;const [lang,text]=credits[makerIndex];$('maker-line').lang=lang;$('maker-line').textContent=text;$('maker-line').classList.remove('maker-change');void $('maker-line').offsetWidth;$('maker-line').classList.add('maker-change');maker();},2800);
+  }
+  const dots=$('welcome-dots');for(let i=0;i<5;i++){const dot=document.createElement('button');dot.type='button';dot.setAttribute('aria-label','Шаг '+(i+1));dot.addEventListener('click',()=>showStep(i));dots.append(dot);}
+diff --git a/assets/home.js b/assets/home.js
+index 18b273f..efa17cd 100644
+--- a/assets/home.js
++++ b/assets/home.js
+@@ -1,4 +1,11 @@
+ 'use strict';
++let gameModeActive=false;
++window.mayerGameMode=on=>{
++ if(gameModeActive===on)return;
++ gameModeActive=on;
++ root.classList.toggle('game-mode',on);
++ applyAppearance();
++};
+ const prefs=new URLSearchParams(location.search),root=document.documentElement;
+ root.classList.toggle('personalizing',prefs.get('personalize')==='1');
+ root.classList.toggle('light',prefs.get('theme')==='light');
+@@ -19,22 +26,22 @@ sceneSelect.value=['terminal','codeflow','camp'].includes(stored.scene)?stored.s
+ motionToggle.checked=stored.motion!==false&&!reduced.matches;
+ let titleTimer=0,bootTimer=0,titleStep=0;
+ const wordmark=document.querySelector('#wordmark'),names=["Mayersttly", "mayersttly_", "./mayersttly", "MAYERSTTLY", "Mayersttly();", "<Mayersttly/>", "mayersttly://home", "[mayersttly]", "Mayersttly.init()", "$ mayersttly", "mayersttly.exe", "use mayersttly;", "Mayersttly / you", "mayersttly.online", "hello, Mayersttly", "Mayersttly_01", "mayersttly.dev", "Mayersttly.load()", "await Mayersttly", "~/mayersttly", "{ Mayersttly }", "Mayersttly.ready", "mayersttly://you", "Mayersttly.core", "run Mayersttly", "Mayersttly.open()", "Mayersttly.space", "mayersttly / night", ">_ mayersttly", "Mayersttly.local", "Mayersttly.render", "[ MAYERSTTLY ]", "Mayersttly.flow", "Mayersttly.next", "mayersttly / calm", "Mayersttly.boot", "Mayersttly.studio", "Mayersttly.run()", "Mayersttly / home", "mayersttly: ready"];
+-function scheduleTitle(){clearTimeout(titleTimer);const variants=window.mayersttlyTitles?.()||names;if(variants.length===1){wordmark.textContent=variants[0];return;}if(document.hidden||!motionToggle.checked||reduced.matches)return;
++function scheduleTitle(){clearTimeout(titleTimer);const variants=window.mayersttlyTitles?.()||names;if(variants.length===1){wordmark.textContent=variants[0];return;}if(document.hidden||gameModeActive||!motionToggle.checked||reduced.matches)return;
+  titleTimer=setTimeout(()=>{titleStep=(titleStep+1)%variants.length;const next=variants[titleStep];let i=0;wordmark.textContent='';
+- function type(){if(document.hidden||!motionToggle.checked||reduced.matches){wordmark.textContent='Mayersttly';return}wordmark.textContent=next.slice(0,++i);if(i<next.length)titleTimer=setTimeout(type,45);else scheduleTitle()}type();},3800)}
+-function applyAppearance(save=false){root.dataset.scene=sceneSelect.value;const animate=motionToggle.checked&&!reduced.matches;root.classList.toggle('still',!animate);clearTimeout(titleTimer);wordmark.textContent='Mayersttly';scheduleTitle();syncLivingScene();window.dispatchEvent(new Event('mayersttlyappearance'));if(save)try{localStorage.setItem('mayersttly.appearance',JSON.stringify({scene:sceneSelect.value,motion:motionToggle.checked}))}catch{}}
++ function type(){if(document.hidden||gameModeActive||!motionToggle.checked||reduced.matches){wordmark.textContent='Mayersttly';return}wordmark.textContent=next.slice(0,++i);if(i<next.length)titleTimer=setTimeout(type,45);else scheduleTitle()}type();},3800)}
++function applyAppearance(save=false){root.dataset.scene=sceneSelect.value;const animate=!gameModeActive&&motionToggle.checked&&!reduced.matches;root.classList.toggle('still',!animate);clearTimeout(titleTimer);wordmark.textContent='Mayersttly';scheduleTitle();syncLivingScene();window.dispatchEvent(new Event('mayersttlyappearance'));if(save)try{localStorage.setItem('mayersttly.appearance',JSON.stringify({scene:sceneSelect.value,motion:motionToggle.checked}))}catch{}}
+ sceneSelect.addEventListener('change',()=>applyAppearance(true));motionToggle.addEventListener('change',()=>applyAppearance(true));
+ document.addEventListener('visibilitychange',()=>{root.classList.toggle('paused',document.hidden);applyAppearance()});
+ reduced.addEventListener('change',()=>applyAppearance());
+ // Cosmetic, nonblocking welcome, once per browser session, never a fake engine loading bar.
+-try{if(!sessionStorage.getItem('mayersttly.welcomed')&&motionToggle.checked&&!reduced.matches){root.classList.add('welcoming');sessionStorage.setItem('mayersttly.welcomed','1');bootTimer=setTimeout(()=>root.classList.remove('welcoming'),650)}}catch{}
++try{if(!sessionStorage.getItem('mayersttly.welcomed')&&!gameModeActive&&motionToggle.checked&&!reduced.matches){root.classList.add('welcoming');sessionStorage.setItem('mayersttly.welcomed','1');bootTimer=setTimeout(()=>root.classList.remove('welcoming'),650)}}catch{}
+ window.fixtureReady=true;
+ 
+ // Bounded ambient scheduler: at most four lines, no background or static-mode timers.
+ const sky=document.querySelector('#sky-code');
+ const snippets=['const night = await silence();','let stars = dreams.collect();','while (awake) { imagine(); }','fn breathe() -> Calm { fire() }','render({ moon: true });','// no noise, just the night','await forest.listen();','if (rain) { stay_inside(); }','git commit -m "midnight"','memory.release(worries);','let tomorrow = Some(hope);','scene.tick(Duration::NIGHT);'];
+ let skyTimer=0,lastSnippet=-1,sceneRunning=false;
+-function ambientAllowed(){return sceneSelect.value==='camp'&&motionToggle.checked&&!reduced.matches&&!document.hidden}
++function ambientAllowed(){return sceneSelect.value==='camp'&&!gameModeActive&&motionToggle.checked&&!reduced.matches&&!document.hidden}
+ function clearSky(){clearTimeout(skyTimer);skyTimer=0;sky.replaceChildren()}
+ function spawnSkyLine(){if(!ambientAllowed()){clearSky();return}
+  const occupied=new Set([...sky.children].map(n=>n.dataset.slot));
+diff --git a/assets/motion.js b/assets/motion.js
+index 590c6a2..1b80fb9 100644
+--- a/assets/motion.js
++++ b/assets/motion.js
+@@ -12,7 +12,7 @@
+   'fn breathe() -> Calm {}', 'widgets.mount([clock]);', 'let pixels = alive;',
+   'code.write("hello");', 'new Tab({ dream: true });', 'import { night } from sky;'
+  ];
+- function allowed(){return sceneSelect.value==='terminal'&&motionToggle.checked&&!reduced.matches&&!document.hidden&&prefs.get('decor')!=='0';}
++ function allowed(){return sceneSelect.value==='terminal'&&!gameModeActive&&motionToggle.checked&&!reduced.matches&&!document.hidden&&prefs.get('decor')!=='0';}
+  function clear(){clearTimeout(timer);timer=0;field.replaceChildren();running=false;}
+  function spawn(){
+   if(!allowed()){clear();return;}
+@@ -33,7 +33,7 @@
+  const field=document.querySelector('#codeflow');
+  const snippets=['use mayersttly::browser;','async fn explore() {','  let tabs = session.restore();','  render(frame.next());','  await pages.ready();','  memory.release(idle);','  theme.apply("midnight");','  return Ok(quiet);','}','// local. open. yours.','const motion = pixels.flow();','while (curious) { open(); }','git switch imagination','let focus = Some(now);','widgets.mount(clock);','cache.keep(recent);','request.paint();','fn main() -> Result<()> {','  browser.run().await','}'];
+  function sync(){
+-  const visible=sceneSelect.value==='codeflow'&&!document.hidden&&prefs.get('decor')!=='0';
++  const visible=!gameModeActive&&sceneSelect.value==='codeflow'&&!document.hidden&&prefs.get('decor')!=='0';
+   if(!visible){field.replaceChildren();return;}
+   if(field.children.length)return;
+   for(let col=0;col<12;col++){
+diff --git a/assets/player.css b/assets/player.css
+index 4af81b5..0f59834 100644
+--- a/assets/player.css
++++ b/assets/player.css
+@@ -5,3 +5,5 @@
+ .photo-caption{justify-content:flex-end}.photo-caption:has(button[hidden]){display:none}
+ 
+ #quick-links{flex-wrap:wrap;max-width:660px;margin-inline:auto}.quick-letter{display:grid;place-items:center;width:22px;height:22px;font:600 19px 'Segoe UI',sans-serif;color:var(--accent)}.quick-link-form{display:grid;gap:12px;padding:0;margin:18px 0;border:0;box-shadow:none;background:none;backdrop-filter:none}.quick-link-form label{display:grid;gap:6px;font-size:12px}.quick-link-form input{box-sizing:border-box;width:100%;padding:10px;border:1px solid var(--border);border-radius:8px;color:var(--fg);background:var(--surface)}.quick-link-row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid var(--border);font-size:12px}.quick-link-row span{min-width:0;overflow-wrap:anywhere}
++
++html.game-mode,html.game-mode *,html.game-mode *::before,html.game-mode *::after{animation:none!important;transition:none!important}
+diff --git a/assets/player.js b/assets/player.js
+index 5d4f638..439bad8 100644
+--- a/assets/player.js
++++ b/assets/player.js
+@@ -2,9 +2,9 @@
+ (()=>{
+  const $=id=>document.getElementById(id),KEY='mayersttly.player.v1';let enabled=true,selected=0,sessions=[],timer=0,background=null,blobURL='',loading=0;
+  function read(){try{enabled=JSON.parse(localStorage.getItem(KEY)||'{}').enabled!==false;}catch{enabled=true;}$('player-enabled').checked=enabled;$('music-widget').hidden=!enabled;}
+- const animate=()=>enabled&&!document.hidden&&motionToggle.checked&&!reduced.matches&&prefs.get('personalize')!=='1';
++ const animate=()=>enabled&&!document.hidden&&!gameModeActive&&motionToggle.checked&&!reduced.matches&&prefs.get('personalize')!=='1';
+  function request(action,id=selected){if(typeof window.mayerPlayer==='function')window.mayerPlayer(action,Number(id)||0);}
+- function poll(){clearTimeout(timer);timer=0;if(!enabled||document.hidden||prefs.get('personalize')==='1')return;request('snapshot');timer=setTimeout(poll,sessions.length?2000:6000);}
++ function poll(){clearTimeout(timer);timer=0;if(!enabled||document.hidden||prefs.get('personalize')==='1')return;request('snapshot');timer=setTimeout(poll,(sessions.length?2000:6000)*(gameModeActive?5:1));}
+  function time(v){v=Math.max(0,Number(v)||0);return Math.floor(v/60)+':'+String(Math.floor(v%60)).padStart(2,'0');}
+  function render(){
+   const track=sessions.find(s=>s.id===selected)||sessions.find(s=>s.playing)||sessions[0];selected=track?.id||0;
+diff --git a/examples/cefsimple/src/shared/diagnostics.rs b/examples/cefsimple/src/shared/diagnostics.rs
+index 75be7ae..b4526ab 100644
+--- a/examples/cefsimple/src/shared/diagnostics.rs
++++ b/examples/cefsimple/src/shared/diagnostics.rs
+@@ -4,6 +4,20 @@ use std::{
+     time::Instant,
+ };
+ 
++static GAME_WINDOWS: AtomicU64 = AtomicU64::new(0);
++pub(crate) fn game_closed() {
++    let _ = GAME_WINDOWS.try_update(Relaxed, Relaxed, |n| n.checked_sub(1));
++}
++pub(crate) fn game_switch(on: bool) {
++    if !enabled() { return; }
++    if on {
++        GAME_WINDOWS.fetch_add(1, Relaxed);
++        hit::game_mode_enable_count();
++    } else {
++        game_closed();
++        hit::game_mode_disable_count();
++    }
++}
+ static ACTIVE_PROFILE: AtomicU64 = AtomicU64::new(0);
+ pub(crate) fn profile_active(code: u64) {
+     if enabled() { ACTIVE_PROFILE.store(code, Relaxed); }
+@@ -35,6 +49,7 @@ macro_rules! counters {
+         }
+         pub fn snapshot() -> Vec<(&'static str, u64)> {
+             let mut data = vec![$((stringify!($name), values::$name.load(Relaxed))),+];
++            data.push(("game_mode_enabled", u64::from(GAME_WINDOWS.load(Relaxed) > 0)));
+             data.push(("resource_profile_active", ACTIVE_PROFILE.load(Relaxed)));
+             data.extend(lifecycle_snapshot());
+             data.extend(library_metrics());
+@@ -96,6 +111,10 @@ counters!(
+     discard_requested_count,
+     discard_completed_count,
+     discard_failed_count,
++    game_mode_enable_count,
++    game_mode_disable_count,
++    game_mode_initial_discards,
++    game_mode_blocked_count,
+     resource_profile_change_count,
+     resource_profile_saved_count,
+     resource_profile_load_failed_count,
+diff --git a/examples/cefsimple/src/shared/game_control.rs b/examples/cefsimple/src/shared/game_control.rs
+new file mode 100644
+index 0000000..cbdc5b6
+--- /dev/null
++++ b/examples/cefsimple/src/shared/game_control.rs
+@@ -0,0 +1,78 @@
++use super::*;
++pub(super) fn send(frame: &Frame, on: bool) {
++    if frame.is_main() == 0
++        || !super::super::media_renderer::trusted(&CefString::from(&frame.url()).to_string())
++    {
++        return;
++    }
++    if let Some(mut msg) = process_message_create(Some(&CefString::from("mayer.player.probe"))) {
++        if let Some(a) = msg.argument_list() {
++            a.set_string(0, Some(&CefString::from(&frame.url())));
++            a.set_string(
++                1,
++                Some(&CefString::from(if on { "game-on" } else { "game-off" })),
++            );
++            a.set_int(2, 0);
++            frame.send_process_message(ProcessId::RENDERER, Some(&mut msg));
++        }
++    }
++}
++pub(super) fn toggle(s: &State) {
++    let (on, ids, views) = {
++        let mut d = s.borrow_mut();
++        if d.closing || d.resource_panel.is_none() {
++            return;
++        }
++        let on = !d.game_mode.enabled;
++        let current = d.resource_profile;
++        let Some(next) = d.game_mode.switch(on, current) else {
++            return;
++        };
++        let Shell {
++            resources,
++            governor,
++            ..
++        } = &mut *d;
++        next.install(resources, governor);
++        d.resource_profile = next;
++        if !d.private {
++            diagnostics::profile_active(next as u64);
++        }
++        let ids = d
++            .tabs
++            .iter()
++            .filter(|t| {
++                on && lifecycle_eligible(t, d.active, &d.governor.recent_tabs)
++                    && !t.data.url.is_empty()
++                    && t.close_reason.is_none()
++            })
++            .map(|t| t.id)
++            .collect::<Vec<_>>();
++        let views = d
++            .tabs
++            .iter()
++            .filter_map(|t| t.view.clone())
++            .collect::<Vec<_>>();
++        (on, ids, views)
++    };
++    for id in ids {
++        let ready = {
++            let mut d = s.borrow_mut();
++            if d.closing || !d.game_mode.enabled {
++                break;
++            }
++            let check = can_discard(&d, id, false, None).map(|_| ());
++            d.game_mode.prepare(id, check)
++        };
++        if ready {
++            let result = request_discard(s, id, false);
++            s.borrow_mut().game_mode.result(id, result);
++        }
++    }
++    for v in views {
++        if let Some(f) = v.browser().and_then(|b| b.main_frame()) {
++            send(&f, on)
++        }
++    }
++    resource_panel::refresh(s);
++}
+diff --git a/examples/cefsimple/src/shared/game_mode.rs b/examples/cefsimple/src/shared/game_mode.rs
+new file mode 100644
+index 0000000..cae2daf
+--- /dev/null
++++ b/examples/cefsimple/src/shared/game_mode.rs
+@@ -0,0 +1,155 @@
++use super::{Profile, diagnostics, discard_guard::DiscardError};
++use std::collections::HashSet;
++#[derive(Default)]
++pub(crate) struct GameMode {
++    pub enabled: bool,
++    previous: Option<Profile>,
++    pending: HashSet<u64>,
++    pub accepted: usize,
++    pub protected: usize,
++    pub failed: usize,
++}
++impl GameMode {
++    pub fn switch(&mut self, on: bool, current: Profile) -> Option<Profile> {
++        if self.enabled == on {
++            return None;
++        }
++        self.enabled = on;
++        diagnostics::game_switch(on);
++        if on {
++            self.previous = Some(current);
++            self.accepted = 0;
++            self.protected = 0;
++            self.failed = 0;
++            Some(Profile::Game)
++        } else {
++            Some(self.previous.take().unwrap_or_default())
++        }
++    }
++    pub fn prepare(&mut self, id: u64, check: Result<(), DiscardError>) -> bool {
++        if !self.enabled {
++            return false;
++        }
++        if let Err(e) = check {
++            self.rejected(e);
++            return false;
++        }
++        self.pending.insert(id)
++    }
++    fn rejected(&mut self, e: DiscardError) {
++        match e {
++            DiscardError::Blocked(_) | DiscardError::NeedsConfirmation(_) => {
++                self.protected += 1;
++                diagnostics::hit::game_mode_blocked_count();
++            }
++            _ => self.failed += 1,
++        }
++    }
++    pub fn result(&mut self, id: u64, result: Result<(), DiscardError>) {
++        if let Err(e) = result {
++            self.pending.remove(&id);
++            self.rejected(e)
++        } else {
++            self.accepted += 1
++        }
++    }
++    pub fn finished(&mut self, id: u64) {
++        if self.pending.remove(&id) {
++            diagnostics::hit::game_mode_initial_discards();
++        }
++    }
++}
++#[cfg(test)]
++mod tests {
++    use super::super::{
++        RecentTabs, TabLifecycle,
++        discard_guard::{ProtectionLevel::*, ProtectionReason::*, authorize},
++    };
++    use super::*;
++    use Profile::*;
++    fn start() -> GameMode {
++        let mut g = GameMode::default();
++        assert_eq!(g.switch(true, Work), Some(Game));
++        g
++    }
++    #[test]
++    fn off_at_start() {
++        assert!(!GameMode::default().enabled)
++    }
++    #[test]
++    fn remembers() {
++        assert_eq!(start().previous, Some(Work))
++    }
++    #[test]
++    fn restores() {
++        for p in Profile::ALL {
++            let mut g = GameMode::default();
++            g.switch(true, p);
++            assert_eq!(g.switch(false, Game), Some(p));
++        }
++    }
++    #[test]
++    fn fallback() {
++        let mut g = start();
++        g.previous = None;
++        assert_eq!(g.switch(false, Game), Some(Balanced))
++    }
++    #[test]
++    fn duplicate_on() {
++        let mut g = start();
++        assert_eq!(g.switch(true, Game), None);
++        assert_eq!(g.previous, Some(Work))
++    }
++    #[test]
++    fn duplicate_off() {
++        assert_eq!(GameMode::default().switch(false, Game), None)
++    }
++    #[test]
++    fn strong() {
++        let mut g = start();
++        assert!(!g.prepare(2, authorize(&vec![(MediaSession, Strong)], false, &[])));
++        assert_eq!(g.protected, 1)
++    }
++    #[test]
++    fn blocking() {
++        let mut g = start();
++        assert!(!g.prepare(2, authorize(&vec![(ScreenShare, Blocking)], false, &[])));
++        assert_eq!(g.protected, 1)
++    }
++    #[test]
++    fn recheck() {
++        let mut g = start();
++        assert!(g.prepare(2, Ok(())));
++        g.result(2, Err(DiscardError::Blocked(MediaSession)));
++        assert_eq!((g.protected, g.accepted, g.pending.len()), (1, 0, 0))
++    }
++    fn simulate(media: bool) -> usize {
++        let mut g = start();
++        for id in 1..=10 {
++            let life = if id == 1 {
++                TabLifecycle::Active
++            } else {
++                TabLifecycle::Background
++            };
++            if !life.discardable(true, id, 1, id == 2, &RecentTabs::new(0)) {
++                continue;
++            }
++            let protections = if id == 3 && media {
++                vec![(MediaSession, Strong)]
++            } else {
++                vec![]
++            };
++            if g.prepare(id, authorize(&protections, false, &[])) {
++                g.result(id, Ok(()));
++                g.finished(id)
++            }
++        }
++        assert!(g.pending.is_empty());
++        g.accepted
++    }
++    #[test]
++    fn ten_tabs() {
++        assert_eq!(simulate(true), 7);
++        assert_eq!(simulate(false), 8)
++    }
++}
+diff --git a/examples/cefsimple/src/shared/media_renderer.rs b/examples/cefsimple/src/shared/media_renderer.rs
+index 6b94079..bc857d5 100644
+--- a/examples/cefsimple/src/shared/media_renderer.rs
++++ b/examples/cefsimple/src/shared/media_renderer.rs
+@@ -17,6 +17,15 @@ wrap_v8_handler!{struct PlayerBridge{}impl V8Handler{fn execute(&self,_name:Opti
+ pub fn message(frame:&Frame,source:ProcessId,message:&ProcessMessage)->bool{
+  if super::scroll_renderer::message(frame,source,message){return true}
+  if source!=ProcessId::BROWSER||frame.is_main()==0||CefString::from(&message.name()).to_string()!="mayer.player.probe"{return false}let Some(args)=message.argument_list()else{return true};let expected=CefString::from(&args.string(0)).to_string();let action=CefString::from(&args.string(1)).to_string();let token=args.int(2);let url=CefString::from(&frame.url()).to_string();let mut result=String::new();
++ if expected==url && trusted(&url) && matches!(action.as_str(),"game-on"|"game-off") {
++    if let Some(ctx)=frame.v8_context() {
++        if ctx.enter()!=0 {
++            eval(&ctx, if action=="game-on" {"window.mayerGameMode?.(true)"} else {"window.mayerGameMode?.(false)"});
++            ctx.exit();
++        }
++    }
++    return true
++ }
+  if expected==url&&url::Url::parse(&url).map(|u|matches!(u.scheme(),"http"|"https")).unwrap_or(false)&&matches!(action.as_str(),"snapshot"|"toggle"|"previous"|"next"){if let Some(ctx)=frame.v8_context(){if ctx.enter()!=0{let code=format!("window.__mayerMediaProbe?.({})||''",serde_json::to_string(&action).unwrap());result=eval(&ctx,&code);ctx.exit();}}}
+  if result.len()>8192{result.clear()}
+  if action=="snapshot"{if let Some(mut reply)=process_message_create(Some(&CefString::from("mayer.player.reply"))){if let Some(a)=reply.argument_list(){a.set_int(0,token);a.set_string(1,Some(&CefString::from(result.as_str())));frame.send_process_message(ProcessId::BROWSER,Some(&mut reply));}}}true
+diff --git a/examples/cefsimple/src/shared/resource_panel.rs b/examples/cefsimple/src/shared/resource_panel.rs
+index 823c064..7b35035 100644
+--- a/examples/cefsimple/src/shared/resource_panel.rs
++++ b/examples/cefsimple/src/shared/resource_panel.rs
+@@ -20,6 +20,7 @@ pub(super) struct Dock {
+     labels: Shared<Vec<LabelButton>>,
+     rows: Shared<Vec<Row>>,
+     release: LabelButton,
++    game: LabelButton,
+     profiles: LabelButton,
+     dashboard: ScrollView,
+     picker: ScrollView,
+@@ -212,6 +213,7 @@ pub(super) fn show(s: &State) {
+     picker.set_visible(0);
+     panel.add_child_view(Some(&mut View::from(&picker)));
+     root.set_flex_for_view(Some(&mut View::from(&picker)), 1);
++    let game = button(s, &line(&panel, 38), 7110, "Game Mode OFF", true);
+     let footer = line(&panel, 48);
+     let release = button(s, &footer, 7102, "Освободить память", true);
+     let profiles = button(s, &footer, 7103, "Профили ресурсов", true);
+@@ -223,6 +225,7 @@ pub(super) fn show(s: &State) {
+         rows: Shared::new(rows),
+         release,
+         profiles,
++        game,
+         dashboard: scroll,
+         picker,
+         choices: Shared::new(choices),
+@@ -273,6 +276,9 @@ fn candidates(d: &Shell) -> data::Selection {
+ pub(super) fn choose(s: &State, cmd: i32) {
+     {
+         let mut d = s.borrow_mut();
++        if d.game_mode.enabled {
++            return;
++        }
+         let current = d.resource_profile;
+         let Some(p) = d.resource_panel.as_mut() else {
+             return;
+@@ -499,6 +505,31 @@ pub(super) fn refresh(s: &State) {
+         }
+     }
+     let editing = dock.draft.is_some();
++    let (on, label) = {
++        let d = s.borrow();
++        let g = &d.game_mode;
++        (
++            g.enabled,
++            if g.enabled {
++                format!(
++                    "● Game Mode ON · Game · принято {} · защита {}",
++                    g.accepted, g.protected
++                )
++            } else {
++                "○ Game Mode OFF".to_string()
++            },
++        )
++    };
++    text(&dock.game, &label);
++    design::button(&dock.game, &prefs, on);
++    dock.game
++        .set_enabled((!editing && dock.pending.is_empty()).into());
++    dock.profiles.set_enabled((!on).into());
++    dock.profiles.set_tooltip_text(Some(&CefString::from(if on {
++        "Для выбора профиля выключите Game Mode"
++    } else {
++        "Профили ресурсов"
++    })));
+     dock.dashboard.set_visible((!editing).into());
+     dock.picker.set_visible(editing.into());
+     if let Some(draft) = dock.draft {
+diff --git a/examples/cefsimple/src/shared/shell.rs b/examples/cefsimple/src/shared/shell.rs
+index 9ddbe66..cc02b74 100644
+--- a/examples/cefsimple/src/shared/shell.rs
++++ b/examples/cefsimple/src/shared/shell.rs
+@@ -31,6 +31,10 @@ mod library;
+ mod resource_panel_data;
+ #[path="resource_panel.rs"]
+ mod resource_panel;
++#[path="game_control.rs"]
++mod game_control;
++#[path="game_mode.rs"]
++mod game_mode;
+ #[path = "site.rs"]
+ mod site;
+ #[path = "design.rs"]
+@@ -106,6 +110,7 @@ use icon_state::{Slot,IconId};
+ #[derive(Default)]
+ pub(super) struct Shell {
+     resources: super::resource_monitor::ResourceMonitor,
++    game_mode: game_mode::GameMode,
+     resource_profile: Profile,
+     governor: ResourceGovernor,
+     last_auto_discard_at: Option<Instant>,
+@@ -1195,6 +1200,7 @@ fn finish_discard(s: &State, id: u64) {
+         (remaining, d.content.clone(), d.closing, d.active == id)
+     };
+     diagnostics::hit::discard_completed_count();
++    s.borrow_mut().game_mode.finished(id);
+     resource_panel::finished(s,id);
+     // DoClose can be skipped during host teardown.
+     if let (Some(v), Some(w)) = (remaining, content) {
+@@ -1324,6 +1330,7 @@ fn action(s: &State, command: i32) {
+         66..=78 | 6000..=6005=>vault::command(s,command),
+         53=>privacy::open_private(s),
+         54..=64=>privacy::command(s,command),
++        7110=>game_control::toggle(s),
+         7100=>resource_panel::show(s),
+         7101=>resource_panel::close(s),
+         7103..=7107=>resource_panel::choose(s,command),
+@@ -1528,6 +1535,8 @@ fn on_load_end(&self,browser:Option<&mut Browser>,frame:Option<&mut Frame>,statu
+     let (Some(b),Some(f))=(browser,frame) else{return};
+     if f.is_main()==0{return}
+     scroll::end(&self.state,self.id,b,f,status);
++    let game = self.state.borrow().game_mode.enabled;
++    game_control::send(f,game);
+     if (200..400).contains(&status){
+         let url=CefString::from(&f.url()).to_string();
+         let bid=b.identifier();
+@@ -1791,7 +1800,8 @@ wrap_window_delegate! {struct MainWindow{state:State,initial:Vec<SavedTab>,selec
+             submit_changes(&self.state);
+             let id=self.state.borrow().active;close_tab(&self.state,id);0
+         }
+-        fn on_window_destroyed(&self,_window:Option<&mut Window>){stop_resources(&self.state);resource_panel::close(&self.state);let ids=self.state.borrow().tabs.iter().map(|t|t.id).collect::<Vec<_>>();for id in ids{site::cancel(&self.state,id);}library::close(&self.state);design::clear_answer(&self.state,false);design::close(&self.state);privacy::close_dialog(&self.state);vault::lock(&self.state);let mut s=self.state.borrow_mut();s.window=None;s.controls.clear();s.bars.clear();s.content=None;s.workspace=None;s.rail=None;s.notice=None;s.address=None;s.context=None;diagnostics::set_lifecycle(s.window_id,None);drop(s);finish_saves(&self.state);privacy::destroyed(&self.state);}
++        fn on_window_destroyed(&self,_window:Option<&mut Window>){if self.state.borrow().game_mode.enabled { diagnostics::game_closed(); }
++            stop_resources(&self.state);resource_panel::close(&self.state);let ids=self.state.borrow().tabs.iter().map(|t|t.id).collect::<Vec<_>>();for id in ids{site::cancel(&self.state,id);}library::close(&self.state);design::clear_answer(&self.state,false);design::close(&self.state);privacy::close_dialog(&self.state);vault::lock(&self.state);let mut s=self.state.borrow_mut();s.window=None;s.controls.clear();s.bars.clear();s.content=None;s.workspace=None;s.rail=None;s.notice=None;s.address=None;s.context=None;diagnostics::set_lifecycle(s.window_id,None);drop(s);finish_saves(&self.state);privacy::destroyed(&self.state);}
+     }
+ }
+ pub fn launch() {
+@@ -1853,6 +1863,7 @@ fn open_window(profile:PathBuf,appearance:design::Preferences,engine:String,home
+     let state = Shared::new(RefCell::new(Shell {
+         resource_panel: None,
+         resource_events: [None;3],
++        game_mode: Default::default(),
+         resources, resource_profile,
+         governor,
+         last_auto_discard_at: None,

@@ -1,0 +1,122 @@
+diff --git a/examples/cefsimple/src/shared/site.rs b/examples/cefsimple/src/shared/site.rs
+index 6bdc189..4231688 100644
+--- a/examples/cefsimple/src/shared/site.rs
++++ b/examples/cefsimple/src/shared/site.rs
+@@ -1,13 +1,17 @@
+ //! Site integration uses native Views and CEF callbacks, never a page bridge.
+ use super::*;
+-use std::collections::HashMap;
++use std::collections::HashMap;
++
++#[path = "site_discard.rs"]
++mod site_discard;
+ 
+ #[derive(Default)]
+ pub(super) struct Sites {
+     pub browsers: HashMap<i32, u64>,
+     pub pending: HashMap<(u64, i32), u64>,
+     pub notices: HashMap<u64, String>,
+-    pub last_command:u64,
++    pub last_command:u64,
++    discard_result: Option<serde_json::Value>,
+     pub last_accelerator:i32,
+     prompts: Vec<Shared<RefCell<Prompt>>>,
+ }
+@@ -300,7 +304,9 @@ pub(super) fn check(s: &State) {
+ wrap_task! {struct SiteCheck{state:State,tick:u32}impl Task{fn execute(&self){
+     if self.state.borrow().window.is_none(){return}
+     let root=PathBuf::from(global_switch("velocity-site-check"));let id=self.state.borrow().window_id;let path=if id==1{root}else{root.join(format!("window-{id}"))};let _=fs::create_dir_all(&path);
+-    let command=path.join("command.json");if let Ok(bytes)=fs::read(&command){let _=fs::remove_file(command);if let Ok(v)=serde_json::from_slice::<serde_json::Value>(&bytes){match v["action"].as_str().unwrap_or(""){
++    let command=path.join("command.json");if let Ok(bytes)=fs::read(&command){let _=fs::remove_file(command);if let Ok(v)=serde_json::from_slice::<serde_json::Value>(&bytes){
++        self.state.borrow_mut().site.discard_result = None;
++        match v["action"].as_str().unwrap_or(""){
+         "allow"|"deny"=>{let p=self.state.borrow().site.prompts.first().cloned();if let Some(p)=p{decide(&self.state,&p,v["action"]=="allow");}},
+         "focus"=>{let w=self.state.borrow().window.clone();if let Some(w)=w{w.activate();}focus_current(&self.state);},"fullscreen"=>action(&self.state,12),"escape"=>action(&self.state,13),
+         "resize"=>{let w=self.state.borrow().window.clone();if let Some(w)=w{w.set_size(Some(&Size{width:v["width"].as_i64().unwrap_or(1100)as i32,height:v["height"].as_i64().unwrap_or(800)as i32}));}},"reload"=>action(&self.state,3),
+@@ -311,6 +317,11 @@ wrap_task! {struct SiteCheck{state:State,tick:u32}impl Task{fn execute(&self){
+         "vault_fields"=>{if global_switch("velocity-ui-check")=="1"{vault::fields_for_check(&self.state,v["username"].as_str().unwrap_or(""),v["password"].as_str().unwrap_or(""));}},
+         "vault_import"=>{if global_switch("velocity-ui-check")=="1"{if let Some(p)=v["path"].as_str(){vault::import(&self.state,&PathBuf::from(p),v["passwords"].as_bool().unwrap_or(true));}}},
+         "vault_select"=>{if global_switch("velocity-ui-check")=="1"{if let Some(i)=v["index"].as_u64(){vault::command(&self.state,6000+(i%6)as i32);}}},
++        "native_action" if v["command"].as_i64() == Some(84) => {
++            let enabled = diagnostics::enabled() && !self.state.borrow().private;
++            let result = site_discard::execute(&self.state, &v, enabled);
++            self.state.borrow_mut().site.discard_result = result;
++        },
+         "native_action"=>{if let Some(c)=v["command"].as_i64(){if (1..=82).contains(&c){action(&self.state,c as i32);}}},
+         "new_tab"=>{if let Some(url)=v["url"].as_str().and_then(|u|safe_url(u,"")){new_tab(&self.state,SavedTab{ pinned:false,url,title:"Тестовая вкладка".into()},true);}},
+         "select"=>{if let Some(index)=v["index"].as_u64(){let id=self.state.borrow().tabs.get(index as usize).map(|t|t.id);if let Some(id)=id{activate(&self.state,id);}}},
+@@ -319,6 +330,7 @@ wrap_task! {struct SiteCheck{state:State,tick:u32}impl Task{fn execute(&self){
+         "close"=>{let w=self.state.borrow().window.clone();if let Some(w)=w{w.close();}},_=>{}}self.state.borrow_mut().site.last_command=v["seq"].as_u64().unwrap_or(0);}}
+     {let d=self.state.borrow();let prompts=d.site.prompts.iter().map(|p|{let p=p.borrow();serde_json::json!({"origin":p.origin,"description":p.description,"tab":p.tab})}).collect::<Vec<_>>();let native=d.window.as_ref().map(|w|{let c=w.client_area_bounds_in_screen();let z=w.size();let b=d.tabs.iter().find(|t|t.id==d.active).and_then(|t|t.view.as_ref()).map(|v|{let r=v.bounds();{let offset=d.content.as_ref().map(|p|p.bounds()).unwrap_or_default();let outer=d.workspace.as_ref().map(|p|p.bounds()).unwrap_or_default();vec![r.x+offset.x+outer.x,r.y+offset.y+outer.y,r.width,r.height]}});serde_json::json!({"fullscreen":w.is_fullscreen()!=0,"active":w.is_active()!=0,"drawn":d.content.as_ref().map(|p|p.is_drawn()!=0),"window_size":[z.width,z.height],"client":[c.width,c.height],"browser_bounds":b,"toolbar_visible":d.bars.get(1).map(|v|v.is_visible()!=0)})});let mut report=serde_json::json!({"vault":if global_switch("velocity-ui-check")=="1"{vault::diagnostic(&d)}else{serde_json::Value::Null},"private":d.private,"window_id":d.window_id,"context_cache_path":d.context.as_ref().map(|c|CefString::from(&c.cache_path()).to_string()),"privacy":{"rules":d.privacy.rules,"busy":d.privacy.busy,"status":d.privacy.status,"dialog":d.privacy.dialog.is_some()},"ui":if global_switch("velocity-ui-check")=="1"{ui_report(&d)}else{serde_json::Value::Null},"last_command":d.site.last_command,"last_accelerator":d.site.last_accelerator,"switch_epoch_ms":d.last_switch_epoch_ms,"resident_views":d.tabs.iter().filter(|t|t.view.is_some()).count(),"native":native,"tabs":snapshot(&d).tabs,"active":d.active,"prompts":prompts,"notices":d.site.notices,"closing":d.closing});
+     if diagnostics::enabled() && !d.private {
++        site_discard::publish(&mut report, d.site.discard_result.as_ref());
+         let (sessions, pending) = media::sizes(&d.media);
+         let mut counts = diagnostics::snapshot().into_iter().collect::<std::collections::BTreeMap<_,_>>();
+         counts.extend(diagnostics::LIFECYCLE_KEYS.into_iter().zip(lifecycle_counts(&d)));
+diff --git a/examples/cefsimple/src/shared/site_discard.rs b/examples/cefsimple/src/shared/site_discard.rs
+new file mode 100644
+index 0000000..cd88de9
+--- /dev/null
++++ b/examples/cefsimple/src/shared/site_discard.rs
+@@ -0,0 +1,61 @@
++//! Test-only SiteCheck command 84. No dialog, no independent discard policy.
++use super::*;
++use serde_json::{Value, json};
++
++pub(super) fn publish(report: &mut Value, result: Option<&Value>) {
++    if let Some(value) = result {
++        report["discard_result"] = value.clone();
++    }
++}
++
++pub(super) fn execute(s: &State, cmd: &Value, enabled: bool) -> Option<Value> {
++    if !enabled {
++        return None;
++    }
++    let invalid = || Some(json!({"ok":false, "error":"InvalidArguments"}));
++    let (Some(id), Some(force)) = (cmd["tab_id"].as_u64(), cmd["force"].as_bool()) else {
++        return invalid();
++    };
++    let confirmed = match cmd.get("confirmed") {
++        None => false,
++        Some(Value::Bool(value)) if force || !*value => *value,
++        _ => return invalid(),
++    };
++
++    let result = if confirmed {
++        // Snapshot only current Strong reasons. The normal confirmed path rechecks
++        // document identity, lifecycle, Blocking and any newly appearing reasons.
++        let consent = {
++            let d = s.borrow();
++            d.tabs.iter().find(|t| t.id == id).map(|t| Consent {
++                id,
++                generation: t.generation,
++                token: t.scroll.token,
++                reasons: protection::protections_for(&d, t)
++                    .into_iter()
++                    .filter_map(|(r, level)| {
++                        (level == discard_guard::ProtectionLevel::Strong).then_some(r)
++                    })
++                    .collect(),
++            })
++        };
++        match consent {
++            Some(ticket) => request_discard_confirmed(s, ticket),
++            // Let the normal path classify Missing / Closing and record failures.
++            None => request_discard(s, id, true),
++        }
++    } else {
++        request_discard(s, id, force)
++    };
++    Some(match result {
++        Ok(()) => json!({"ok":true}),
++        Err(DiscardError::Blocked(r)) => {
++            json!({"ok":false, "error":"Blocked", "reason":format!("{r:?}")})
++        }
++        Err(DiscardError::NeedsConfirmation(reasons)) => {
++            let names: Vec<_> = reasons.iter().map(|r| format!("{r:?}")).collect();
++            json!({"ok":false, "error":"NeedsConfirmation", "reasons":names})
++        }
++        Err(DiscardError::Lifecycle(e)) => json!({"ok":false, "error":format!("{e:?}")}),
++    })
++}

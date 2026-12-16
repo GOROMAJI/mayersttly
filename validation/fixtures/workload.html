@@ -1,0 +1,15 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><title>Velocity benchmark fixture</title>
+<style>body{font:16px sans-serif;background:#f4f6f7;color:#18252b;margin:24px}#cards{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}.card{padding:10px;border:1px solid #aebdc3;border-radius:8px;background:white}button,input{font:inherit;padding:8px}canvas{border:1px solid #888}</style>
+<h1>Velocity controlled workload</h1><input id="input" value=""><button id="button">Increment</button><output id="count">0</output>
+<canvas id="canvas" width="256" height="128"></canvas><div id="cards"></div>
+<script>
+window.fixtureReady=false;window.errors=[];addEventListener('error',e=>errors.push(String(e.message)));
+const cards=document.getElementById('cards');
+for(let i=0;i<500;i++){let card=document.createElement('article');card.className='card';card.innerHTML='<strong>Card '+i+'</strong><p>Deterministic local content. Тест страницы.</p>';cards.appendChild(card)}
+// Every tab retains the same explicit 4 MiB allocation; every page touches all bytes.
+window.payload=new Uint8Array(4*1024*1024);payload.fill(42);
+let n=0;document.getElementById('button').onclick=()=>document.getElementById('count').textContent=String(++n);
+const context=document.getElementById('canvas').getContext('2d');context.fillStyle='#267648';context.fillRect(0,0,256,128);
+window.runWorkload=()=>{let samples=[];for(let pass=0;pass<5;pass++){let start=performance.now();for(let i=0;i<500;i++){cards.children[i].style.width=(160+(i+pass)%30)+'px';void cards.children[i].offsetWidth;}samples.push(performance.now()-start)}return samples};
+window.fixtureReady=true;
+</script></html>

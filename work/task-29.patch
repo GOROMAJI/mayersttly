@@ -1,0 +1,146 @@
+diff --git a/.gitignore b/.gitignore
+index 247bec3..0481443 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -28,4 +28,5 @@ __pycache__/
+ *.p12
+ *.key
+ password-vault.dat*
+-**/.DS_Store
++**/.DS_Store
++/dist/tools/
+diff --git a/build.ps1 b/build.ps1
+index 05a3694..0062b57 100644
+--- a/build.ps1
++++ b/build.ps1
+@@ -17,6 +17,35 @@ function Assert-PlainTree([string]$Path) {
+         foreach ($child in Get-ChildItem -LiteralPath $Path -Force) { Assert-PlainTree $child.FullName }
+     }
+ }
++function Set-ReleaseIcon([string]$Bootstrap, [string]$Icon) {
++    Assert-ReleaseFile $Icon
++    $tool = Join-Path $dist 'tools\rcedit-2.0.0-x64.exe'
++    $expected = '3E7801DB1A5EDBEC91B49A24A094AAD776CB4515488EA5A4CA2289C400EADE2A'
++    $url = 'https://github.com/electron/rcedit/releases/download/v2.0.0/rcedit-x64.exe'
++    if (!(Test-Path -LiteralPath $tool -PathType Leaf)) {
++        New-Item -ItemType Directory -Force -Path (Split-Path $tool -Parent) | Out-Null
++        $tmp = "$tool.$([guid]::NewGuid()).tmp"
++        try {
++            Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $tmp
++            if ((Get-FileHash -LiteralPath $tmp -Algorithm SHA256).Hash -ne $expected) {
++                throw 'Unexpected rcedit download. Aborting.'
++            }
++            Move-Item -LiteralPath $tmp -Destination $tool
++        } finally {
++            if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force }
++        }
++    }
++    if ((Get-FileHash -LiteralPath $tool -Algorithm SHA256).Hash -ne $expected) {
++        throw "Unexpected rcedit SHA-256. Check $tool"
++    }
++    $original = (Get-FileHash -LiteralPath $Bootstrap).Hash
++    & $tool $Bootstrap --set-icon $Icon
++    if ($LASTEXITCODE -ne 0) { throw "rcedit failed (exit $LASTEXITCODE)." }
++    if ((Get-FileHash -LiteralPath $Bootstrap).Hash -eq $original) {
++        throw 'Bootstrap icon update did not change the EXE.'
++    }
++}
++
+ function Show-Artifact([string]$Path) {
+     Assert-ReleaseFile $Path
+     Write-Host "$Path  $((Get-Item -LiteralPath $Path).Length) bytes  SHA-256 $((Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash)"
+@@ -148,6 +177,7 @@ try {
+         } finally { $reader.Dispose() }
+     }
+     if ((Get-FileHash -LiteralPath "$cef\bootstrap.exe").Hash -ne (Get-FileHash -LiteralPath "$staging\velocity_cef.exe").Hash) { throw 'Bootstrap mismatch' }
++    Set-ReleaseIcon "$staging\velocity_cef.exe" "$staging\assets\mayersttly.ico"
+     Assert-PlainTree $staging
+     $files = @(Get-ChildItem -LiteralPath $staging -File -Force -Recurse | Sort-Object FullName)
+     $inventory = foreach ($item in $files) {
+diff --git a/examples/cefsimple/src/shared/app_icon.rs b/examples/cefsimple/src/shared/app_icon.rs
+new file mode 100644
+index 0000000..24859b6
+--- /dev/null
++++ b/examples/cefsimple/src/shared/app_icon.rs
+@@ -0,0 +1,45 @@
++//! The shipped ICO already contains PNG frames. Keep the two DIP sizes separate.
++const ICON: &[u8] = include_bytes!("../../../../assets/mayersttly.ico");
++
++pub(super) fn representations(dip: u16) -> impl Iterator<Item = (f32, &'static [u8])> {
++    let count = u16::from_le_bytes([ICON[4], ICON[5]]) as usize;
++    ICON[6..].chunks_exact(16).take(count).filter_map(move |entry| {
++        let pixels = u16::from(entry[0]);
++        if pixels < dip || pixels > 4 * dip || entry[1] != entry[0] {
++            return None;
++        }
++        let length = u32::from_le_bytes(entry[8..12].try_into().ok()?) as usize;
++        let start = u32::from_le_bytes(entry[12..16].try_into().ok()?) as usize;
++        let png = ICON.get(start..start.checked_add(length)?)?;
++        png.starts_with(b"\x89PNG\r\n\x1a\n").then_some((pixels as f32 / dip as f32, png))
++    })
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn title_sizes() {
++        let scales: Vec<_> = representations(16).map(|p| p.0).collect();
++        assert_eq!(scales, [1., 1.25, 1.5, 2., 2.5, 3., 4.]);
++    }
++
++    #[test]
++    fn taskbar_sizes() {
++        let scales: Vec<_> = representations(32).map(|p| p.0).collect();
++        assert_eq!(scales, [1., 1.25, 1.5, 2., 4.]);
++    }
++
++    #[test]
++    fn png_dimensions_match_dip() {
++        for dip in [16, 32] {
++            for (scale, png) in representations(dip) {
++                assert_eq!(&png[12..16], b"IHDR");
++                for field in [&png[16..20], &png[20..24]] {
++                    assert_eq!(u32::from_be_bytes(field.try_into().unwrap()), (scale * dip as f32) as u32);
++                }
++            }
++        }
++    }
++}
+diff --git a/examples/cefsimple/src/shared/design.rs b/examples/cefsimple/src/shared/design.rs
+index b12eef4..a550df9 100644
+--- a/examples/cefsimple/src/shared/design.rs
++++ b/examples/cefsimple/src/shared/design.rs
+@@ -295,11 +295,26 @@ fn menu_closed(&self,_m:Option<&mut MenuModel>){self.state.borrow().menu_open.se
+ fn execute_command(&self,_model:Option<&mut MenuModel>,id:i32,_flags:EventFlags){action(&self.state,id);}
+ }}
+ pub(super) fn menu(s:&State){let(w,anchor,prefs)={let d=s.borrow();(d.window.clone(),d.controls.iter().find(|b|b.id()==37).cloned(),d.appearance.clone())};let(Some(w),Some(anchor))=(w,anchor)else{return};let mut delegate=BrowserMenu::new(s.clone());let Some(mut model)=menu_model_create(Some(&mut delegate))else{return};for(c,t)in [(80,"Закрепить / открепить вкладку	Ctrl+Shift+D"),(81,"Вкладку влево	Ctrl+Shift+←"),(82,"Вкладку вправо	Ctrl+Shift+→"),(group_data::OPEN,"Группы вкладок"),(7100,"Ресурсы"),(66,"Пароли и импорт"),(70,"Сохранить пароль из формы\tCtrl+Shift+S"),(71,"Заполнить пароль\tCtrl+Shift+F"),(53,"Приватное окно\tCtrl+Shift+N"),(54,"Данные этого сайта\tCtrl+Shift+I"),(6,"Новая вкладка\tCtrl+T"),(27,"Настройки\tCtrl+,"),(20,"История\tCtrl+H"),(21,"Закладки"),(22,"Загрузки\tCtrl+J"),(12,"Полный экран\tF11")]{model.add_item(c,Some(&CefString::from(t)));model.set_color(c,MenuColorType::TEXT,colors(&prefs).1);model.set_color(c,MenuColorType::BACKGROUND,colors(&prefs).0);model.set_color(c,MenuColorType::TEXT_HOVERED,colors(&prefs).3);model.set_color(c,MenuColorType::BACKGROUND_HOVERED,colors(&prefs).2);model.set_font_list(c,Some(&CefString::from("Segoe UI Variable, Segoe UI, 13px")));}for c in [70,71]{model.set_enabled(c,(!s.borrow().private).into());}model.set_enabled(6,(s.borrow().tabs.len()<32).into());model.set_enabled(27,(s.borrow().tabs.len()<32||s.borrow().tabs.iter().any(|t|t.data.url==SETTINGS_URL)).into());let rect=anchor.bounds();let mut x=rect.x;let mut y=rect.y;let mut parent=anchor.parent_view();while let Some(p)=parent{let next=p.parent_view();if next.is_none(){break}let r=p.bounds();x+=r.x;y+=r.y;parent=next;}let client=w.client_area_bounds_in_screen();let point=Point{x:client.x+x+rect.width,y:client.y+y+rect.height};w.show_menu(Some(&mut model),Some(&point),MenuAnchorPosition::TOPRIGHT);}
+-pub(super) fn window_icon(w:&Window){
+-    let Some(mut image)=image_create()else{return};
+-    let assets=std::env::current_exe().unwrap().parent().unwrap().join("assets");
+-    for scale in [1,2]{if let Ok(bytes)=fs::read(assets.join(format!("mayersttly-{}.png",32*scale))){image.add_png(scale as f32,Some(&bytes));}}
+-    w.set_window_icon(Some(&mut image));w.set_window_app_icon(Some(&mut image));
++#[path = "app_icon.rs"]
++mod app_icon;
++
++fn load_app_icon(dip: u16) -> Option<Image> {
++    let image = image_create()?;
++    let mut loaded = false;
++    for (scale, data) in app_icon::representations(dip) {
++        loaded |= image.add_png(scale, Some(data)) != 0;
++    }
++    loaded.then_some(image)
++}
++
++pub(super) fn window_icon(w: &Window) {
++    // CEF uses the small icon for the caption and ICON_BIG for the taskbar.
++    if let Some(mut small) = load_app_icon(16) {
++        w.set_window_icon(Some(&mut small));
++    }
++    if let Some(mut large) = load_app_icon(32) {
++        w.set_window_app_icon(Some(&mut large));
++    }
+ }
+ 
+ wrap_button_delegate!{struct SettingsAction{state:State,command:i32}impl ViewDelegate{fn preferred_size(&self,_v:Option<&mut View>)->Size{Size{width:210,height:34}}}impl ButtonDelegate{fn on_button_pressed(&self,_b:Option<&mut Button>){let mut task=DeferredControlTask::new(Shared::downgrade(&self.state),self.command);post_task(ThreadId::UI,Some(&mut task));}}}

@@ -1,0 +1,29 @@
+﻿# Rust build artifacts
+/target/
+**/*.rs.bk
+*.pdb
+
+# CEF binaries (downloaded at build time)
+cef_binary/
+**/cef_windows_x86_64/
+**/libcef.dll
+**/chrome_elf.dll
+**/icudtl.dat
+**/resources.pak
+**/locales/
+**/swiftshader/
+
+# Release artifacts
+/dist/
+*.zip
+*.exe
+
+# User data / profiles
+user-data/
+*.log
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

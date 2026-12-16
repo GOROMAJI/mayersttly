@@ -1,0 +1,10 @@
+{
+  "bindings_commit": "da1a10e485f12e3dd8af978bdfdfe1af0f850057",
+  "cef": "158.0.7",
+  "chromium": "158.0.8127.108",
+  "archive": "cef_binary_158.0.7+g8900448+chromium-158.0.8127.108_windows64_minimal.tar.bz2",
+  "archive_sha256": "023833365C59078555FC083642083DFDD047213BC91F2FBF54074089BFC3E9AF",
+  "archive_sha1_expected": "2b5634cb982bdac9463a161e009240fcb2601726",
+  "sandbox_feature": true,
+  "no_sandbox_setting": 0
+}

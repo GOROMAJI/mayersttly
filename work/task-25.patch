@@ -1,0 +1,1337 @@
+diff --git a/examples/cefsimple/src/shared/design.rs b/examples/cefsimple/src/shared/design.rs
+index 969c180..b12eef4 100644
+--- a/examples/cefsimple/src/shared/design.rs
++++ b/examples/cefsimple/src/shared/design.rs
+@@ -274,7 +274,7 @@ pub(super) fn show(s:&State){
+     let existing={let d=s.borrow();d.tabs.iter().find(|t|t.data.url==SETTINGS_URL).map(|t|t.id)};
+     if existing.is_none()&&s.borrow().tabs.len()>=32{if let Some(w)=&s.borrow().window{w.set_title(Some(&CefString::from("Закройте одну вкладку, чтобы открыть настройки — Mayersttly")));}return}
+     library::close(s);
+-    if let Some(id)=existing{activate(s,id)}else{new_tab(s,SavedTab{ pinned:false,url:SETTINGS_URL.into(),title:"Настройки".into()},true)}
++    if let Some(id)=existing{activate(s,id)}else{new_tab(s,SavedTab{ group_id:None, pinned:false,url:SETTINGS_URL.into(),title:"Настройки".into()},true)}
+ }
+ pub(super) fn close(s:&State){let(content,panel)={let mut d=s.borrow_mut();let panel=d.settings_ui.panel.take();d.settings_ui=SettingsUi::default();(d.content.clone(),panel)};if let(Some(c),Some(p))=(content,panel){c.remove_child_view(Some(&mut View::from(&p)));}}
+ pub(super) fn command(s:&State,c:i32){match c{
+@@ -282,7 +282,7 @@ pub(super) fn command(s:&State,c:i32){match c{
+     30=>{let n=s.borrow().appearance.mascots;s.borrow_mut().appearance.mascots=(n+1)%4;changed(s)},
+     31=>{let v=s.borrow().appearance.decor;s.borrow_mut().appearance.decor=!v;changed(s)},32=>action(s,5),
+     33=>{let id=s.borrow().tabs.iter().find(|t|t.data.url==SETTINGS_URL).map(|t|t.id);if let Some(id)=id{close_tab(s,id);}},
+-    79=>{if s.borrow().private{return}let url=format!("{}&personalize=1",lite_home::variant(&s.borrow().home,false));new_tab(s,SavedTab{ pinned:false,url,title:"Оформление главной".into()},true);},
++    79=>{if s.borrow().private{return}let url=format!("{}&personalize=1",lite_home::variant(&s.borrow().home,false));new_tab(s,SavedTab{ group_id:None, pinned:false,url,title:"Оформление главной".into()},true);},
+     40..=45=>settings_section(s,(c-40)as usize),
+     46..=48=>{s.borrow_mut().appearance.mascots=(c-45)as u8;changed(s)},
+     49|50=>{s.borrow_mut().engine=if c==49{"google"}else{"yandex"}.into();changed(s)},
+@@ -294,7 +294,7 @@ fn menu_will_show(&self,_m:Option<&mut MenuModel>){self.state.borrow().menu_open
+ fn menu_closed(&self,_m:Option<&mut MenuModel>){self.state.borrow().menu_open.set(false);}
+ fn execute_command(&self,_model:Option<&mut MenuModel>,id:i32,_flags:EventFlags){action(&self.state,id);}
+ }}
+-pub(super) fn menu(s:&State){let(w,anchor,prefs)={let d=s.borrow();(d.window.clone(),d.controls.iter().find(|b|b.id()==37).cloned(),d.appearance.clone())};let(Some(w),Some(anchor))=(w,anchor)else{return};let mut delegate=BrowserMenu::new(s.clone());let Some(mut model)=menu_model_create(Some(&mut delegate))else{return};for(c,t)in [(80,"Закрепить / открепить вкладку	Ctrl+Shift+D"),(81,"Вкладку влево	Ctrl+Shift+←"),(82,"Вкладку вправо	Ctrl+Shift+→"),(7100,"Ресурсы"),(66,"Пароли и импорт"),(70,"Сохранить пароль из формы\tCtrl+Shift+S"),(71,"Заполнить пароль\tCtrl+Shift+F"),(53,"Приватное окно\tCtrl+Shift+N"),(54,"Данные этого сайта\tCtrl+Shift+I"),(6,"Новая вкладка\tCtrl+T"),(27,"Настройки\tCtrl+,"),(20,"История\tCtrl+H"),(21,"Закладки"),(22,"Загрузки\tCtrl+J"),(12,"Полный экран\tF11")]{model.add_item(c,Some(&CefString::from(t)));model.set_color(c,MenuColorType::TEXT,colors(&prefs).1);model.set_color(c,MenuColorType::BACKGROUND,colors(&prefs).0);model.set_color(c,MenuColorType::TEXT_HOVERED,colors(&prefs).3);model.set_color(c,MenuColorType::BACKGROUND_HOVERED,colors(&prefs).2);model.set_font_list(c,Some(&CefString::from("Segoe UI Variable, Segoe UI, 13px")));}for c in [70,71]{model.set_enabled(c,(!s.borrow().private).into());}model.set_enabled(6,(s.borrow().tabs.len()<32).into());model.set_enabled(27,(s.borrow().tabs.len()<32||s.borrow().tabs.iter().any(|t|t.data.url==SETTINGS_URL)).into());let rect=anchor.bounds();let mut x=rect.x;let mut y=rect.y;let mut parent=anchor.parent_view();while let Some(p)=parent{let next=p.parent_view();if next.is_none(){break}let r=p.bounds();x+=r.x;y+=r.y;parent=next;}let client=w.client_area_bounds_in_screen();let point=Point{x:client.x+x+rect.width,y:client.y+y+rect.height};w.show_menu(Some(&mut model),Some(&point),MenuAnchorPosition::TOPRIGHT);}
++pub(super) fn menu(s:&State){let(w,anchor,prefs)={let d=s.borrow();(d.window.clone(),d.controls.iter().find(|b|b.id()==37).cloned(),d.appearance.clone())};let(Some(w),Some(anchor))=(w,anchor)else{return};let mut delegate=BrowserMenu::new(s.clone());let Some(mut model)=menu_model_create(Some(&mut delegate))else{return};for(c,t)in [(80,"Закрепить / открепить вкладку	Ctrl+Shift+D"),(81,"Вкладку влево	Ctrl+Shift+←"),(82,"Вкладку вправо	Ctrl+Shift+→"),(group_data::OPEN,"Группы вкладок"),(7100,"Ресурсы"),(66,"Пароли и импорт"),(70,"Сохранить пароль из формы\tCtrl+Shift+S"),(71,"Заполнить пароль\tCtrl+Shift+F"),(53,"Приватное окно\tCtrl+Shift+N"),(54,"Данные этого сайта\tCtrl+Shift+I"),(6,"Новая вкладка\tCtrl+T"),(27,"Настройки\tCtrl+,"),(20,"История\tCtrl+H"),(21,"Закладки"),(22,"Загрузки\tCtrl+J"),(12,"Полный экран\tF11")]{model.add_item(c,Some(&CefString::from(t)));model.set_color(c,MenuColorType::TEXT,colors(&prefs).1);model.set_color(c,MenuColorType::BACKGROUND,colors(&prefs).0);model.set_color(c,MenuColorType::TEXT_HOVERED,colors(&prefs).3);model.set_color(c,MenuColorType::BACKGROUND_HOVERED,colors(&prefs).2);model.set_font_list(c,Some(&CefString::from("Segoe UI Variable, Segoe UI, 13px")));}for c in [70,71]{model.set_enabled(c,(!s.borrow().private).into());}model.set_enabled(6,(s.borrow().tabs.len()<32).into());model.set_enabled(27,(s.borrow().tabs.len()<32||s.borrow().tabs.iter().any(|t|t.data.url==SETTINGS_URL)).into());let rect=anchor.bounds();let mut x=rect.x;let mut y=rect.y;let mut parent=anchor.parent_view();while let Some(p)=parent{let next=p.parent_view();if next.is_none(){break}let r=p.bounds();x+=r.x;y+=r.y;parent=next;}let client=w.client_area_bounds_in_screen();let point=Point{x:client.x+x+rect.width,y:client.y+y+rect.height};w.show_menu(Some(&mut model),Some(&point),MenuAnchorPosition::TOPRIGHT);}
+ pub(super) fn window_icon(w:&Window){
+     let Some(mut image)=image_create()else{return};
+     let assets=std::env::current_exe().unwrap().parent().unwrap().join("assets");
+diff --git a/examples/cefsimple/src/shared/diagnostics.rs b/examples/cefsimple/src/shared/diagnostics.rs
+index 7e7b882..1f67bbd 100644
+--- a/examples/cefsimple/src/shared/diagnostics.rs
++++ b/examples/cefsimple/src/shared/diagnostics.rs
+@@ -164,6 +164,10 @@ counters!(
+     discard_requested_count,
+     discard_completed_count,
+     discard_failed_count,
++    tab_group_switch_count,
++    tab_group_discarded_on_switch_count,
++    tab_group_create_count,
++    tab_group_delete_count,
+     eco_mode_enable_count,
+     eco_mode_disable_count,
+     eco_mode_auto_enable_count,
+@@ -279,3 +283,9 @@ fn library_metrics() -> [(&'static str, u64); 5] {
+         ("library_downloads_count", DOWNLOAD_ROWS.load(Relaxed)),
+     ]
+ }
++
++// These gauges belong to this window, including its implicit Default group.
++pub fn publish_groups(out: &mut serde_json::Value, custom: usize, active: Option<&str>) {
++    out["tab_groups_count"] = serde_json::json!(custom + 1);
++    out["tab_group_active"] = serde_json::json!(active.unwrap_or("default"));
++}
+diff --git a/examples/cefsimple/src/shared/group_data.rs b/examples/cefsimple/src/shared/group_data.rs
+new file mode 100644
+index 0000000..ae7743d
+--- /dev/null
++++ b/examples/cefsimple/src/shared/group_data.rs
+@@ -0,0 +1,368 @@
++use serde::{Deserialize, Serialize};
++use std::collections::{BTreeMap, BTreeSet};
++pub(super) const OPEN: i32 = 7300;
++pub(super) const MOVE: i32 = 7301;
++#[derive(Clone, Serialize, Deserialize)]
++pub(super) struct SavedTab {
++    #[serde(default)]
++    pub pinned: bool,
++    pub url: String,
++    pub title: String,
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub group_id: Option<String>,
++}
++#[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Eq)]
++pub(super) struct TabGroup {
++    pub id: String,
++    pub name: String,
++    #[serde(default)]
++    pub order: u32,
++}
++#[derive(Serialize, Deserialize)]
++pub(super) struct Session {
++    pub version: u32,
++    pub engine: String,
++    pub active: usize,
++    pub tabs: Vec<SavedTab>,
++    #[serde(default, skip_serializing_if = "Vec::is_empty")]
++    pub groups: Vec<TabGroup>,
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub active_group: Option<String>,
++}
++pub(super) type Key = Option<String>;
++#[derive(Default)]
++pub(super) struct Book {
++    pub groups: Vec<TabGroup>,
++    pub active: Key,
++    pub last: BTreeMap<Key, u64>,
++    pub pending: BTreeSet<u64>,
++}
++impl Book {
++    pub fn restore(
++        mut groups: Vec<TabGroup>,
++        tabs: &mut [SavedTab],
++        selected: usize,
++        requested: Key,
++    ) -> (Self, usize) {
++        let mut ids = BTreeSet::new();
++        groups.retain(|g| !g.id.trim().is_empty() && g.id != "default" && ids.insert(g.id.clone()));
++        groups.sort_by_key(|g| g.order);
++        for t in tabs.iter_mut() {
++            if t.group_id.as_ref().is_some_and(|id| !ids.contains(id)) {
++                t.group_id = None
++            }
++        }
++        let mut index = if selected < tabs.len() { selected } else { 0 };
++        if requested.is_some() && tabs.get(index).is_none_or(|t| t.group_id != requested) {
++            if let Some(i) = tabs.iter().position(|t| t.group_id == requested) {
++                index = i
++            }
++        }
++        let active = tabs.get(index).and_then(|t| t.group_id.clone());
++        (
++            Self {
++                groups,
++                active,
++                ..Default::default()
++            },
++            index,
++        )
++    }
++    pub fn exists(&self, key: &Key) -> bool {
++        key.as_ref()
++            .is_none_or(|k| self.groups.iter().any(|g| &g.id == k))
++    }
++    fn validate(&self, name: &str, except: Option<&str>) -> Result<String, &'static str> {
++        let n = name.trim();
++        if n.is_empty() || n.chars().count() > 48 || n.chars().any(char::is_control) {
++            return Err("Введите название от 1 до 48 знаков");
++        }
++        if n.eq_ignore_ascii_case("Default")
++            || self
++                .groups
++                .iter()
++                .any(|g| Some(g.id.as_str()) != except && g.name.to_lowercase() == n.to_lowercase())
++        {
++            return Err("Такое название уже есть");
++        }
++        Ok(n.into())
++    }
++    pub fn create(&mut self, name: &str) -> Result<String, &'static str> {
++        let name = self.validate(name, None)?;
++        let mut n = self.groups.len() + 1;
++        while self.groups.iter().any(|g| g.id == format!("group-{n}")) {
++            n += 1;
++        }
++        let id = format!("group-{n}");
++        let order = self.groups.last().map_or(1, |g| g.order.saturating_add(1));
++        self.groups.push(TabGroup {
++            id: id.clone(),
++            name,
++            order,
++        });
++        Ok(id)
++    }
++    pub fn rename(&mut self, id: &str, name: &str) -> Result<(), &'static str> {
++        let name = self.validate(name, Some(id))?;
++        let g = self
++            .groups
++            .iter_mut()
++            .find(|g| g.id == id)
++            .ok_or("Группа не найдена")?;
++        g.name = name;
++        Ok(())
++    }
++    pub fn remove<'a>(&mut self, id: &str, tabs: impl Iterator<Item = &'a mut SavedTab>) -> bool {
++        let Some(i) = self.groups.iter().position(|g| g.id == id) else {
++            return false;
++        };
++        self.groups.remove(i);
++        for t in tabs {
++            if t.group_id.as_deref() == Some(id) {
++                t.group_id = None
++            }
++        }
++        if self.active.as_deref() == Some(id) {
++            self.active = None
++        }
++        self.last.remove(&Some(id.into()));
++        true
++    }
++    pub fn assign(&mut self, tab: &mut SavedTab, id: u64, key: Key, active: bool) -> bool {
++        if !self.exists(&key) || tab.group_id == key {
++            return false;
++        }
++        self.last.retain(|_, v| *v != id);
++        tab.group_id = key.clone();
++        if active {
++            self.remember(key, id);
++        }
++        true
++    }
++    pub fn remember(&mut self, key: Key, id: u64) -> bool {
++        self.last.insert(key.clone(), id);
++        let changed = self.active != key;
++        self.active = key;
++        changed
++    }
++    pub fn target(&self, key: &Key, ids: impl Iterator<Item = u64>) -> Option<u64> {
++        let mut ids = ids;
++        let first = ids.next()?;
++        self.last
++            .get(key)
++            .copied()
++            .filter(|&id| id == first || ids.any(|x| x == id))
++            .or(Some(first))
++    }
++}
++pub(super) fn counts(states: impl Iterator<Item = super::TabLifecycle>) -> (usize, usize, usize) {
++    use super::TabLifecycle::*;
++    states.fold((0, 0, 0), |(n, l, s), state| {
++        (
++            n + 1,
++            l + usize::from(matches!(state, Active | Background)),
++            s + usize::from(matches!(state, Dormant | Discarded)),
++        )
++    })
++}
++
++pub(super) fn home_tab(group_id: Key, url: String) -> SavedTab {
++    SavedTab {
++        group_id,
++        pinned: false,
++        url,
++        title: "Новая вкладка".into(),
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::super::{RecentTabs, TabLifecycle::*, discard_guard, manual_discard};
++    use super::*;
++    use serde_json::{from_slice, to_vec_pretty as encode};
++    fn tab(group_id: Key) -> SavedTab {
++        SavedTab {
++            group_id,
++            url: "https://a.test/".into(),
++            pinned: false,
++            title: "A".into(),
++        }
++    }
++    fn session() -> Session {
++        Session {
++            version: 1,
++            engine: "google".into(),
++            active: 0,
++            tabs: vec![tab(None)],
++            groups: vec![],
++            active_group: None,
++        }
++    }
++    #[test]
++    fn implicit() {
++        assert!(
++            serde_json::to_value(tab(None))
++                .unwrap()
++                .get("group_id")
++                .is_none()
++        )
++    }
++    #[test]
++    fn explicit() {
++        assert_eq!(
++            serde_json::to_value(tab(Some("work".into()))).unwrap()["group_id"],
++            "work"
++        )
++    }
++    #[test]
++    fn empty() {
++        let v = serde_json::to_value(session()).unwrap();
++        assert!(v.get("groups").is_none() && v.get("active_group").is_none())
++    }
++    #[test]
++    fn two_groups() {
++        let mut b = Book::default();
++        let id = b.create("Работа").unwrap();
++        b.create("Дом").unwrap();
++        let mut s = session();
++        s.groups = b.groups;
++        s.active_group = Some(id.clone());
++        s.tabs[0].group_id = Some(id);
++        let data = encode(&s).unwrap();
++        let restored: Session = from_slice(&data).unwrap();
++        assert_eq!(restored.groups.len(), 2);
++        assert_eq!(encode(&restored).unwrap(), data);
++    }
++    #[test]
++    fn legacy() {
++        let s:Session=from_slice(br#"{"version":1,"engine":"google","active":0,"tabs":[{"title":"Test","url":"https://a.test/"}]}"#).unwrap();
++        assert!(
++            s.tabs[0].group_id.is_none()
++                && !s.tabs[0].pinned
++                && s.groups.is_empty()
++                && s.active_group.is_none()
++        )
++    }
++    #[test]
++    fn create() {
++        let mut b = Book::default();
++        b.create("A").unwrap();
++        assert_eq!(b.groups.len(), 1);
++        assert!(b.create(" a ").is_err() && b.create("Default").is_err())
++    }
++    #[test]
++    fn rename() {
++        let mut b = Book::default();
++        let id = b.create("A").unwrap();
++        b.rename(&id, "B").unwrap();
++        assert_eq!(b.groups[0].name, "B");
++        assert_eq!(b.groups[0].id, id)
++    }
++    #[test]
++    fn delete() {
++        let mut b = Book::default();
++        let id = b.create("A").unwrap();
++        b.remember(Some(id.clone()), 1);
++        let mut tabs = [tab(Some(id.clone())), tab(None)];
++        assert!(b.remove(&id, tabs.iter_mut()));
++        assert!(
++            b.groups.is_empty() && b.active.is_none() && tabs.iter().all(|t| t.group_id.is_none())
++        )
++    }
++    #[test]
++    fn move_in() {
++        let mut b = Book::default();
++        let k = Some(b.create("A").unwrap());
++        let mut t = tab(None);
++        assert!(b.assign(&mut t, 2, k.clone(), false));
++        assert_eq!(t.group_id, k);
++        assert_eq!(b.active, None)
++    }
++    #[test]
++    fn move_out() {
++        let mut b = Book::default();
++        let k = Some(b.create("A").unwrap());
++        let mut t = tab(k.clone());
++        b.remember(k, 1);
++        assert!(b.assign(&mut t, 1, None, true));
++        assert_eq!(t.group_id, None);
++        assert_eq!(b.active, None)
++    }
++    #[test]
++    fn selected() {
++        let mut b = Book::default();
++        let k = Some(b.create("A").unwrap());
++        b.remember(k.clone(), 3);
++        b.remember(None, 1);
++        assert_eq!(b.target(&k, [2, 3].into_iter()), Some(3));
++        assert_eq!(b.target(&k, [2].into_iter()), Some(2))
++    }
++    #[test]
++    fn home() {
++        let k = Some("work".into());
++        let t = home_tab(k.clone(), "velocity:newtab".into());
++        assert_eq!(t.group_id, k);
++        assert_eq!(t.url, "velocity:newtab");
++        assert!(!t.pinned)
++    }
++    #[test]
++    fn orphan() {
++        let mut tabs = [tab(Some("missing".into())), tab(Some("default".into()))];
++        let (b, i) = Book::restore(vec![], &mut tabs, 99, None);
++        assert_eq!(i, 0);
++        assert!(b.active.is_none() && tabs.iter().all(|t| t.group_id.is_none()))
++    }
++    #[test]
++    fn restore() {
++        let mut b = Book::default();
++        let k = Some(b.create("A").unwrap());
++        let mut tabs = [tab(None), tab(k.clone())];
++        let (b, i) = Book::restore(b.groups, &mut tabs, 0, k.clone());
++        assert_eq!(i, 1);
++        assert_eq!(b.active, k)
++    }
++    #[test]
++    fn loaded() {
++        assert_eq!(
++            counts([Active, Background, Discarded, Dormant, Discarding].into_iter()),
++            (5, 2, 2)
++        )
++    }
++    #[test]
++    fn switch() {
++        let mut b = Book::default();
++        let k = Some(b.create("B").unwrap());
++        b.remember(None, 1);
++        let mut old = Active;
++        let mut next = Discarded;
++        let now = std::time::Instant::now();
++        let mut last = now;
++        assert!(manual_discard::activate(
++            &mut next, true, false, &mut 1, &mut last, now
++        ));
++        old.deactivate();
++        assert!(b.remember(k, 2));
++        assert_eq!(next, Active);
++        let eligible = old.discardable(true, 1, 2, false, &RecentTabs::new(0));
++        assert!(manual_discard::check(old, eligible, false).is_ok());
++        let mut cap = None;
++        manual_discard::begin(&mut old, &mut None, &mut cap, 1, 1).unwrap();
++        manual_discard::finish(&mut old, 1, &mut cap, &mut Some(())).unwrap();
++        assert_eq!(old, Discarded)
++    }
++    #[test]
++    fn protected() {
++        use discard_guard::ProtectionReason::*;
++        for reason in [MediaSession, UnsavedForms, ActiveDownload, WebRtcVideo] {
++            assert!(discard_guard::authorize(&vec![(reason, reason.level())], false, &[]).is_err())
++        }
++    }
++    #[test]
++    fn recency() {
++        let mut r = RecentTabs::new(3);
++        r.touch(1);
++        r.touch(2);
++        assert!(!Background.discardable(true, 1, 2, false, &r));
++        assert!(!Background.discardable(true, 3, 2, true, &r))
++    }
++}
+diff --git a/examples/cefsimple/src/shared/groups.rs b/examples/cefsimple/src/shared/groups.rs
+new file mode 100644
+index 0000000..c861e68
+--- /dev/null
++++ b/examples/cefsimple/src/shared/groups.rs
+@@ -0,0 +1,114 @@
++use super::*;
++use group_data::Key;
++pub(super) fn sleep(s: &State, key: Key) {
++    diagnostics::hit::tab_group_switch_count();
++    let ids = {
++        let d = s.borrow();
++        d.tabs
++            .iter()
++            .filter(|t| t.data.group_id == key && t.lifecycle == TabLifecycle::Background)
++            .map(|t| t.id)
++            .collect::<Vec<_>>()
++    };
++    for id in ids {
++        let eligible = {
++            let d = s.borrow();
++            d.groups.active != key
++                && d.tabs.iter().any(|t| t.id == id && t.data.group_id == key)
++                && can_discard(&d, id, false, None).is_ok()
++        };
++        if !eligible {
++            continue;
++        }
++        s.borrow_mut().groups.pending.insert(id);
++        if request_discard(s, id, false).is_err() {
++            s.borrow_mut().groups.pending.remove(&id);
++        }
++    }
++}
++pub(super) fn completed(s: &State, id: u64) {
++    let mut d = s.borrow_mut();
++    if d.groups.pending.remove(&id)
++        && d.tabs
++            .iter()
++            .any(|t| t.id == id && t.lifecycle == TabLifecycle::Discarded)
++    {
++        diagnostics::hit::tab_group_discarded_on_switch_count();
++    }
++}
++pub(super) fn switch(s: &State, key: Key) {
++    let (target, home) = {
++        let d = s.borrow();
++        if d.closing || !d.groups.exists(&key) || d.groups.active == key {
++            return;
++        }
++        let members = || d.tabs.iter().filter(|t| t.data.group_id == key);
++        let target = d.groups.target(
++            &key,
++            members()
++                .filter(|t| manual_discard::selectable(t.lifecycle))
++                .map(|t| t.id),
++        );
++        if target.is_none() && members().next().is_some() {
++            return;
++        }
++        (target, d.home.clone())
++    };
++    if let Some(id) = target {
++        activate(s, id)
++    } else {
++        new_tab_in(s, group_data::home_tab(key, home), true)
++    }
++}
++pub(super) fn transfer(s: &State, id: u64, key: Key) {
++    let (previous, active) = {
++        let mut d = s.borrow_mut();
++        if d.closing {
++            return;
++        }
++        let Shell {
++            tabs,
++            active,
++            groups,
++            ..
++        } = &mut *d;
++        let Some(t) = tabs
++            .iter_mut()
++            .find(|t| t.id == id && manual_discard::selectable(t.lifecycle))
++        else {
++            return;
++        };
++        let previous = groups.active.clone();
++        if !groups.assign(&mut t.data, id, key, *active == id) {
++            return;
++        }
++        (previous, *active == id)
++    };
++    invalidate(s, |u| u.layout = true);
++    dirty(s);
++    if active {
++        sleep(s, previous)
++    }
++}
++pub(super) fn delete(s: &State, id: &str) {
++    {
++        let mut d = s.borrow_mut();
++        let Shell {
++            groups,
++            tabs,
++            closed,
++            ..
++        } = &mut *d;
++        if !groups.remove(
++            id,
++            tabs.iter_mut()
++                .map(|t| &mut t.data)
++                .chain(closed.iter_mut()),
++        ) {
++            return;
++        }
++    }
++    diagnostics::hit::tab_group_delete_count();
++    invalidate(s, |u| u.layout = true);
++    dirty(s);
++}
+diff --git a/examples/cefsimple/src/shared/groups_ui.rs b/examples/cefsimple/src/shared/groups_ui.rs
+new file mode 100644
+index 0000000..a04475b
+--- /dev/null
++++ b/examples/cefsimple/src/shared/groups_ui.rs
+@@ -0,0 +1,386 @@
++use super::*;
++use group_data::Key;
++const PAGE: usize = 7;
++type Ui = Shared<RefCell<PanelState>>;
++type Link = Weak<RefCell<PanelState>>;
++struct PanelState {
++    state: State,
++    moving: Option<u64>,
++    editing: Key,
++    offset: usize,
++    rows: Vec<LabelButton>,
++    field: Option<Textfield>,
++    submit: Option<LabelButton>,
++    status: Option<LabelButton>,
++    pending: Option<Key>,
++}
++fn entries(s: &State) -> Vec<(Key, String)> {
++    let d = s.borrow();
++    std::iter::once((None, "Default".to_string()))
++        .chain(
++            d.groups
++                .groups
++                .iter()
++                .map(|g| (Some(g.id.clone()), g.name.clone())),
++        )
++        .collect()
++}
++fn status(ui: &Ui, text: &str) {
++    let b = ui.borrow().status.clone();
++    if let Some(b) = b {
++        b.set_text(Some(&CefString::from(text)))
++    }
++}
++fn draw(ui: &Ui) {
++    let (s, rows, offset) = {
++        let p = ui.borrow();
++        (p.state.clone(), p.rows.clone(), p.offset)
++    };
++    let list = entries(&s);
++    let offset = offset.min((list.len() - 1) / PAGE * PAGE);
++    ui.borrow_mut().offset = offset;
++    for (i, b) in rows.iter().enumerate() {
++        let Some((key, name)) = list.get(offset + i) else {
++            b.set_enabled(0);
++            b.set_text(None);
++            b.set_tooltip_text(None);
++            continue;
++        };
++        let (active, prefs, (n, l, r)) = {
++            let d = s.borrow();
++            (
++                d.groups.active == *key,
++                d.appearance.clone(),
++                group_data::counts(
++                    d.tabs
++                        .iter()
++                        .filter(|t| t.data.group_id == *key)
++                        .map(|t| t.lifecycle),
++                ),
++            )
++        };
++        design::button(b, &prefs, active);
++        b.set_enabled(1);
++        let label = format!(
++            "{} {}   ·   всего {n}   ·   загр. {l}   ·   спит {r}",
++            if active { "●" } else { "○" },
++            name.chars().take(26).collect::<String>()
++        );
++        b.set_text(Some(&CefString::from(label.as_str())));
++        b.set_tooltip_text(Some(&CefString::from(name.as_str())));
++    }
++    status(
++        ui,
++        &format!(
++            "{}–{} из {}",
++            offset + 1,
++            (offset + PAGE).min(list.len()),
++            list.len()
++        ),
++    );
++}
++fn edit(ui: &Ui, key: Key, name: &str) {
++    let (field, b) = {
++        let mut p = ui.borrow_mut();
++        p.editing = key.clone();
++        (p.field.clone(), p.submit.clone())
++    };
++    if let Some(b) = b {
++        b.set_text(Some(&CefString::from(if key.is_some() {
++            "Сохранить"
++        } else {
++            "+ Новая группа"
++        })))
++    }
++    if let Some(f) = field {
++        f.set_text(Some(&CefString::from(name)));
++        f.request_focus();
++    }
++}
++fn choose(ui: &Ui, w: &Window, key: Key) {
++    let (s, moving) = {
++        let p = ui.borrow();
++        (p.state.clone(), p.moving)
++    };
++    if moving.is_none() {
++        let d = s.borrow();
++        let mut members = d.tabs.iter().filter(|t| t.data.group_id == key);
++        let err = if members.clone().next().is_none() {
++            (d.tabs.len() >= 32).then_some("Лимит 32 вкладок")
++        } else {
++            (!members.any(|t| manual_discard::selectable(t.lifecycle)))
++                .then_some("Дождитесь выгрузки")
++        };
++        drop(d);
++        if let Some(msg) = err {
++            status(ui, msg);
++            return;
++        }
++    }
++    ui.borrow_mut().pending = Some(key);
++    w.close();
++}
++fn submit(ui: &Ui, w: &Window) {
++    let (s, key, field) = {
++        let p = ui.borrow();
++        (p.state.clone(), p.editing.clone(), p.field.clone())
++    };
++    let Some(field) = field else { return };
++    let name = CefString::from(&field.text()).to_string();
++    if let Some(id) = key {
++        let result = s.borrow_mut().groups.rename(&id, &name);
++        if let Err(msg) = result {
++            status(ui, msg);
++            return;
++        }
++        dirty(&s);
++        edit(ui, None, "");
++        draw(ui);
++    } else {
++        if s.borrow().tabs.len() >= 32 {
++            status(ui, "Лимит 32 вкладок");
++            return;
++        }
++        let result = s.borrow_mut().groups.create(&name);
++        match result {
++            Ok(id) => {
++                diagnostics::hit::tab_group_create_count();
++                dirty(&s);
++                choose(ui, w, Some(id))
++            }
++            Err(msg) => status(ui, msg),
++        }
++    }
++}
++wrap_menu_model_delegate! {struct Actions{ui:Link,key:Key}impl MenuModelDelegate{
++ fn execute_command(&self,_m:Option<&mut MenuModel>,cmd:i32,_flags:EventFlags){
++ let Some(ui)=self.ui.upgrade()else{return};
++ let s=ui.borrow().state.clone();
++ let Some((key,name))=entries(&s).into_iter().find(|(k,_)|*k==self.key)else{return};
++ if cmd==1{
++ let b=ui.borrow().rows.first().cloned();
++ if let Some(w)=b.and_then(|b|b.window()){choose(&ui,&w,key)}
++ }else if let Some(id)=key{
++ if cmd==2{edit(&ui,Some(id),&name)}
++ else if cmd==3{groups::delete(&s,&id);edit(&ui,None,"");draw(&ui)}
++ }
++ }
++}}
++fn menu(ui: &Ui, index: usize) {
++    let (s, offset, row) = {
++        let p = ui.borrow();
++        if p.moving.is_some() {
++            return;
++        }
++        (p.state.clone(), p.offset, p.rows.get(index).cloned())
++    };
++    let Some((key, _)) = entries(&s).get(offset + index).cloned() else {
++        return;
++    };
++    let Some(row) = row else { return };
++    let Some(w) = row.window() else { return };
++    let mut delegate = Actions::new(Shared::downgrade(ui), key.clone());
++    if let Some(mut model) = menu_model_create(Some(&mut delegate)) {
++        for (i, text) in [
++            (1, "Сделать активной"),
++            (2, "Переименовать"),
++            (3, "Удалить · вкладки в Default"),
++        ] {
++            if i == 1 || key.is_some() {
++                model.add_item(i, Some(&CefString::from(text)));
++            }
++        }
++        let r = row.bounds_in_screen();
++        w.show_menu(
++            Some(&mut model),
++            Some(&Point {
++                x: r.x + r.width,
++                y: r.y + r.height,
++            }),
++            MenuAnchorPosition::TOPRIGHT,
++        );
++    }
++}
++wrap_button_delegate! {struct Click{ui:Link,i:usize,width:i32}impl ViewDelegate{
++ fn preferred_size(&self,_v:Option<&mut View>)->Size{Size{width:self.width,height:32}}
++}impl ButtonDelegate{
++ fn on_button_pressed(&self,b:Option<&mut Button>){
++ let (Some(ui),Some(w))=(self.ui.upgrade(),b.and_then(|b|b.window()))else{return};
++ let (s,offset)={let p=ui.borrow();(p.state.clone(),p.offset)};
++ match self.i{
++ 20=>submit(&ui,&w),
++ 21=>{ui.borrow_mut().offset=offset.saturating_sub(PAGE);draw(&ui)},
++ 22=>{ui.borrow_mut().offset=offset+PAGE;draw(&ui)},
++ 23=>w.close(),
++ 24=>{edit(&ui,None,"");draw(&ui)},
++ i if i<PAGE=>if let Some((key,_))=entries(&s).get(offset+i){choose(&ui,&w,key.clone())},
++ i if i<2*PAGE=>menu(&ui,i-PAGE),
++ _=>{}
++ }
++ }
++}}
++fn button(ui: &Ui, bar: &Panel, i: usize, width: i32, text: &str) -> LabelButton {
++    let mut cb = Click::new(Shared::downgrade(ui), i, width);
++    let b = label_button_create(Some(&mut cb), Some(&CefString::from(text))).unwrap();
++    let prefs = ui.borrow().state.borrow().appearance.clone();
++    design::button(&b, &prefs, false);
++    bar.add_child_view(Some(&mut View::from(&b)));
++    b
++}
++wrap_textfield_delegate! {struct Name{}impl ViewDelegate{
++ fn preferred_size(&self,_v:Option<&mut View>)->Size{Size{width:372,height:32}}
++}impl TextfieldDelegate{}}
++wrap_task! {struct Apply{state:Weak<RefCell<Shell>>,moving:Option<u64>,key:Key}impl Task{fn execute(&self){
++ if let Some(s)=self.state.upgrade(){
++ if let Some(id)=self.moving{groups::transfer(&s,id,self.key.clone())}else{groups::switch(&s,self.key.clone())}
++ }
++}}}
++wrap_window_delegate! {struct Dialog{ui:Ui}
++impl ViewDelegate{fn preferred_size(&self,_v:Option<&mut View>)->Size{Size{width:660,height:472}}}
++impl PanelDelegate{}
++impl WindowDelegate{
++ fn parent_window(&self,_w:Option<&mut Window>,menu:Option<&mut i32>,activate:Option<&mut i32>)->Option<Window>{
++ if let Some(v)=menu{*v=0}if let Some(v)=activate{*v=1}self.ui.borrow().state.borrow().window.clone()
++ }
++ fn is_window_modal_dialog(&self,_w:Option<&mut Window>)->i32{1}
++ fn can_close(&self,_w:Option<&mut Window>)->i32{1}
++ fn can_resize(&self,_w:Option<&mut Window>)->i32{0}
++ fn can_maximize(&self,_w:Option<&mut Window>)->i32{0}
++ fn can_minimize(&self,_w:Option<&mut Window>)->i32{0}
++ fn window_runtime_style(&self)->RuntimeStyle{RuntimeStyle::ALLOY}
++ fn on_window_created(&self,window:Option<&mut Window>){
++ let Some(w)=window else{return};
++ let ui=&self.ui;
++ let moving=ui.borrow().moving.is_some();
++ let prefs=ui.borrow().state.borrow().appearance.clone();
++ let bg=design::colors(&prefs).0;
++ design::window_icon(w);design::window_frame(w,&prefs);
++ w.set_title(Some(&CefString::from(if moving{"Переместить вкладку в группу"}else{"Группы вкладок"})));
++ w.set_background_color(bg);
++ let mut layout=box_settings(false);
++ layout.between_child_spacing=2;
++ w.set_to_box_layout(Some(&layout));
++ let line=||{let bar=make_bar(43);bar.set_background_color(bg);w.add_child_view(Some(&mut View::from(&bar)));bar};
++ if !moving{
++ let bar=line();
++ let mut cb=Name::new();
++ let field=textfield_create(Some(&mut cb)).unwrap();
++ field.set_placeholder_text(Some(&CefString::from("Название группы")));
++ bar.add_child_view(Some(&mut View::from(&field)));
++ let b=button(ui,&bar,20,146,"+ Новая группа");
++ button(ui,&bar,24,80,"Сброс");
++ let mut p=ui.borrow_mut();p.field=Some(field);p.submit=Some(b);
++ }
++ for i in 0..PAGE{
++ let bar=line();
++ let b=button(ui,&bar,i,555,"");
++ b.set_horizontal_alignment(HorizontalAlignment::LEFT);
++ ui.borrow_mut().rows.push(b);
++ if !moving{button(ui,&bar,PAGE+i,44,"⋯");}
++ }
++ let bar=line();
++ button(ui,&bar,21,40,"‹");
++ let footer=button(ui,&bar,25,400,"");
++ footer.set_enabled(0);ui.borrow_mut().status=Some(footer);
++ button(ui,&bar,22,40,"›");
++ button(ui,&bar,23,104,"Закрыть");
++ w.set_accelerator(27,27,0,0,0,1);
++ draw(ui);
++ w.center_window(Some(&Size{width:660,height:if moving{425}else{472}}));
++ w.show();
++ #[cfg(windows)]if !moving{native::install(ui,w);}
++ }
++ fn on_accelerator(&self,w:Option<&mut Window>,key:i32)->i32{if key==27{if let Some(w)=w{w.close()}return 1}0}
++ fn on_window_destroyed(&self,_w:Option<&mut Window>){
++ let mut p=self.ui.borrow_mut();
++ p.rows.clear();p.field=None;p.submit=None;p.status=None;
++ if let Some(key)=p.pending.take(){
++ let mut task=Apply::new(Shared::downgrade(&p.state),p.moving,key);
++ post_task(ThreadId::UI,Some(&mut task));
++ }
++ }
++}}
++pub(super) fn open(s: &State, moving: Option<u64>) {
++    if s.borrow().closing {
++        return;
++    }
++    let ui = Shared::new(RefCell::new(PanelState {
++        state: s.clone(),
++        moving,
++        editing: None,
++        offset: 0,
++        rows: vec![],
++        field: None,
++        submit: None,
++        status: None,
++        pending: None,
++    }));
++    let mut dlg = Dialog::new(ui);
++    window_create_top_level(Some(&mut dlg));
++}
++#[cfg(windows)]
++mod native {
++    use super::*;
++    type H = *mut std::ffi::c_void;
++    type Proc = unsafe extern "system" fn(H, u32, usize, isize, usize, usize) -> isize;
++    #[link(name = "comctl32")]
++    unsafe extern "system" {
++        fn SetWindowSubclass(w: H, p: Option<Proc>, id: usize, data: usize) -> i32;
++        fn DefSubclassProc(w: H, m: u32, a: usize, b: isize) -> isize;
++        fn RemoveWindowSubclass(w: H, p: Option<Proc>, id: usize) -> i32;
++    }
++    #[link(name = "user32")]
++    unsafe extern "system" {
++        fn GetDpiForWindow(w: H) -> u32;
++    }
++    wrap_task! {struct Context{ui:Link,x:i32,y:i32} impl Task{fn execute(&self){
++    let Some(ui)=self.ui.upgrade()else{return};
++    let rows=ui.borrow().rows.clone();
++    for (i,b) in rows.iter().enumerate(){
++    let Some(w)=b.window()else{return};
++    let r=b.bounds_in_screen();let c=w.client_area_bounds_in_screen();
++    let (x,y)=(self.x+c.x,self.y+c.y);
++    if x>=r.x&&x<r.x+r.width&&y>=r.y&&y<r.y+r.height{menu(&ui,i);return}
++    }
++    }}}
++    unsafe extern "system" fn callback(
++        w: H,
++        m: u32,
++        a: usize,
++        b: isize,
++        id: usize,
++        data: usize,
++    ) -> isize {
++        unsafe {
++            if m == 0x82 {
++                RemoveWindowSubclass(w, Some(callback), id);
++                drop(Box::from_raw(data as *mut Link));
++            }
++            if m == 0x205 {
++                let dpi = GetDpiForWindow(w).max(1) as i32;
++                let mut task = Context::new(
++                    (*(data as *const Link)).clone(),
++                    (b as i16 as i32) * 96 / dpi,
++                    ((b >> 16) as i16 as i32) * 96 / dpi,
++                );
++                post_task(ThreadId::UI, Some(&mut task));
++                return 0;
++            }
++            DefSubclassProc(w, m, a, b)
++        }
++    }
++    pub(super) fn install(ui: &Ui, w: &Window) {
++        unsafe {
++            let data = Box::into_raw(Box::new(Shared::downgrade(ui)));
++            if SetWindowSubclass(
++                w.window_handle().0.cast(),
++                Some(callback),
++                0x475250,
++                data as usize,
++            ) == 0
++            {
++                drop(Box::from_raw(data));
++            }
++        }
++    }
++}
+diff --git a/examples/cefsimple/src/shared/library.rs b/examples/cefsimple/src/shared/library.rs
+index ed43350..c4edc97 100644
+--- a/examples/cefsimple/src/shared/library.rs
++++ b/examples/cefsimple/src/shared/library.rs
+@@ -138,7 +138,7 @@ pub(super) fn command(s: &State, c: i32) {
+             if let Some(e) = e {
+                 new_tab(
+                     s,
+-                    SavedTab { pinned:false,
++                    SavedTab { group_id:None, pinned:false,
+                         url: e.url,
+                         title: e.title,
+                     },
+diff --git a/examples/cefsimple/src/shared/palette_model.rs b/examples/cefsimple/src/shared/palette_model.rs
+index 65dd86d..0778496 100644
+--- a/examples/cefsimple/src/shared/palette_model.rs
++++ b/examples/cefsimple/src/shared/palette_model.rs
+@@ -74,6 +74,7 @@ pub(super) fn catalog(game: bool, pinned: bool) -> Vec<Entry> {
+         ("Полный экран    F11", "fullscreen", Action(12)),
+         ("Бюджет памяти · задать лимит", "set memory budget ram", Action(super::memory_budget::FOCUS)),
+         ("Переключить Eco Mode", "toggle eco mode экономия батарея", Action(super::power_state::TOGGLE)),
++        ("Открыть группы", "tab groups", Action(super::group_data::OPEN)),
+         ("Выход · закрыть окно", "quit exit", Exit),
+     ];
+     list.into_iter()
+@@ -180,7 +181,7 @@ mod tests {
+     }
+     #[test]
+     fn empty() {
+-        assert_eq!(search("  ").len(), 23)
++        assert_eq!(search("  ").len(), 24)
+     }
+     #[test]
+     fn case() {
+@@ -216,7 +217,7 @@ mod tests {
+         for _ in 0..30 {
+             m.key(40);
+         }
+-        assert_eq!(m.visible(15), 15..23);
++        assert_eq!(m.visible(15), 15..24);
+         assert_eq!(m.key(13), Step::Run(Exit))
+     }
+     #[test]
+diff --git a/examples/cefsimple/src/shared/persistence.rs b/examples/cefsimple/src/shared/persistence.rs
+index 2728993..b8dc5ee 100644
+--- a/examples/cefsimple/src/shared/persistence.rs
++++ b/examples/cefsimple/src/shared/persistence.rs
+@@ -311,6 +311,7 @@ mod tests {
+ 
+     fn session(n: usize) -> SessionSnapshot {
+         SessionSnapshot {
++            groups: vec![], active_group: None,
+             version: 1,
+             engine: "google".into(),
+             active: n,
+diff --git a/examples/cefsimple/src/shared/privacy.rs b/examples/cefsimple/src/shared/privacy.rs
+index ea7c64f..d202604 100644
+--- a/examples/cefsimple/src/shared/privacy.rs
++++ b/examples/cefsimple/src/shared/privacy.rs
+@@ -43,11 +43,11 @@ pub(super) fn open_private(s: &State) {
+         (d.profile.clone(), d.appearance.clone(), d.engine.clone())
+     };
+     let home = home();
+-    let initial = vec![SavedTab { pinned:false,
++    let initial = vec![SavedTab { group_id:None, pinned:false,
+         url: home.clone(),
+         title: "Приватная вкладка".into(),
+     }];
+-    open_window(profile, prefs, engine, home, initial, 0, true);
++    open_window(profile, prefs, engine, home, initial, 0, true, Default::default());
+ }
+ #[derive(Default)]
+ pub(super) struct Privacy {
+diff --git a/examples/cefsimple/src/shared/shell.rs b/examples/cefsimple/src/shared/shell.rs
+index 55782cd..da5d926 100644
+--- a/examples/cefsimple/src/shared/shell.rs
++++ b/examples/cefsimple/src/shared/shell.rs
+@@ -64,20 +64,10 @@ mod str_utils;
+ mod tabs;
+ 
+ type State = Shared<RefCell<Shell>>;
+-#[derive(Clone, Serialize, Deserialize)]
+-struct SavedTab {
+-    #[serde(default)]
+-    pinned: bool,
+-    url: String,
+-    title: String,
+-}
+-#[derive(Serialize, Deserialize)]
+-struct Session {
+-    version: u32,
+-    engine: String,
+-    active: usize,
+-    tabs: Vec<SavedTab>,
+-}
++#[path="group_data.rs"] mod group_data;
++#[path="groups.rs"] mod groups;
++#[path="groups_ui.rs"] mod groups_ui;
++use group_data::{SavedTab, Session};
+ #[derive(Clone)]
+ struct Tab {
+     id: u64,
+@@ -169,6 +159,7 @@ pub(super) struct Shell {
+     checking_save: bool,
+     writer: std::cell::OnceCell<persistence::Worker>,
+     changes: std::cell::Cell<persistence::DirtyFlags>,
++    groups: group_data::Book,
+     closed: Vec<SavedTab>,
+     error: Option<String>,
+ }
+@@ -242,6 +233,8 @@ fn resolve(input: &str, engine: &str) -> Result<String, String> {
+ fn snapshot(s: &Shell) -> Session {
+     Session {
+         version: 1,
++        groups: s.groups.groups.clone(),
++        active_group: s.groups.active.clone(),
+         engine: s.engine.clone(),
+         active: s.tabs.iter().position(|t| t.id == s.active).unwrap_or(0),
+         tabs: s.tabs.iter().map(|t| {let mut data=t.data.clone();if lite_home::matches(&data.url, &s.home){data.url="velocity:newtab".into();}data}).collect(),
+@@ -510,10 +503,10 @@ fn refresh_layout(s: &State) {
+             d.private,
+             d.tabs
+                 .iter()
+-                .map(|t| (t.button.clone(), t.close.clone()))
++                .map(|t| (t.button.clone(), t.close.clone(), t.data.group_id == d.groups.active))
+                 .collect::<Vec<_>>(),
+-            d.tabs.iter().position(|t| t.id == d.active).unwrap_or(0),
+-            d.tabs.iter().take_while(|t| t.data.pinned).count(),
++            d.tabs.iter().filter(|t|t.data.group_id==d.groups.active).position(|t| t.id == d.active).unwrap_or(0),
++            d.tabs.iter().filter(|t|t.data.group_id==d.groups.active).take_while(|t| t.data.pinned).count(),
+             d.tabs.iter().any(|t| t.data.url == design::SETTINGS_URL),
+             d.controls.clone(),
+             d.icon_cache.clone(),
+@@ -525,7 +518,7 @@ fn refresh_layout(s: &State) {
+         .map(|w| w.client_area_bounds_in_screen().width)
+         .unwrap_or(1280);
+     let capacity = ((width - if private { 264 } else { 176 }) / 162).clamp(1, 8) as usize;
+-    let pin_slots = pins.min(if pins < items.len() {
++    let pin_slots = pins.min(if pins < items.iter().filter(|t| t.2).count() {
+         capacity.saturating_sub(1)
+     } else {
+         capacity
+@@ -537,7 +530,15 @@ fn refresh_layout(s: &State) {
+     };
+     let regular_slots = capacity.saturating_sub(pin_slots).max(1);
+     let regular_start = selected.saturating_sub(pins) / regular_slots * regular_slots;
+-    for (i, (button, close)) in items.iter().enumerate() {
++    let mut rank = 0;
++    for (button, close, member) in &items {
++        if !member {
++            visible(&View::from(button), false);
++            visible(&View::from(close), false);
++            continue;
++        }
++        let i = rank;
++        rank += 1;
+         let show = if i < pins {
+             i >= pin_start && i < pin_start + pin_slots
+         } else {
+@@ -927,6 +928,7 @@ fn activate(s: &State, id: u64) {
+         (t.view.is_none(),t.data.url.clone(),d.content.clone(),d.active,t.button.clone(),t.lifecycle==TabLifecycle::Discarded)
+     };
+     let native=url==design::SETTINGS_URL;
++    let departure;
+     let created=if native{
+         design::mount_settings(s);
+         if s.borrow().settings_ui.panel.is_none(){return}
+@@ -955,10 +957,14 @@ fn activate(s: &State, id: u64) {
+             t.view=Some(v.clone());
+         }
+         if !manual_discard::activate(&mut t.lifecycle,t.view.is_some(),native,&mut t.generation,&mut t.last_active,Instant::now()){return}
++        let key = t.data.group_id.clone();
+         if old!=id && let Some(previous)=d.tabs.iter_mut().find(|t|t.id==old){
+             previous.lifecycle.deactivate();
+             debug_assert!(previous.lifecycle.valid(previous.view.is_some(),false));
+         }
++        let previous = d.groups.active.clone();
++        departure = d.groups.remember(key,id).then_some(previous);
++        d.ui.dirty.layout |= departure.is_some();
+         d.active=id;
+         d.governor.touch(id);
+         diagnostics::set_governor_recent_tabs_len(d.governor.recent_tabs.active_count());
+@@ -989,6 +995,7 @@ fn activate(s: &State, id: u64) {
+     focus_current(s);
+     if url==design::SETTINGS_URL{let b={let d=s.borrow();d.settings_ui.nav.get(d.settings_ui.section).cloned()};if let Some(b)=b{b.request_focus();}}
+     dirty(s);
++    if let Some(key) = departure { groups::sleep(s,key); }
+ }
+ fn create_tab_controls(s: &State, data: SavedTab) -> Option<u64> {
+     let (id, window) = {
+@@ -1065,7 +1072,11 @@ fn restore_tabs(s: &State, initial: &[SavedTab], selected: usize) {
+     }
+ }
+ 
+-fn new_tab(s: &State, data: SavedTab, activate_now: bool) {
++fn new_tab(s: &State, mut data: SavedTab, activate_now: bool) {
++    data.group_id = s.borrow().groups.active.clone();
++    new_tab_in(s, data, activate_now);
++}
++fn new_tab_in(s: &State, data: SavedTab, activate_now: bool) {
+     let lite = {
+         let d = s.borrow();
+         !d.private && d.appearance.lite_home && data.url == d.home
+@@ -1255,6 +1266,8 @@ fn remove_tab(s: &State, id: u64) {
+     site::cancel(s, id);
+     {
+         let mut d = s.borrow_mut();
++        d.groups.last.retain(|_,v| *v != id);
++        d.groups.pending.remove(&id);
+         d.site.notices.remove(&id);
+         d.media.clear_media_for_tab(id);
+         d.site.browsers.retain(|_, v| *v != id);
+@@ -1278,7 +1291,7 @@ fn remove_tab(s: &State, id: u64) {
+             }
+         }
+         let next = if d.active == id {
+-            d.tabs[index..].iter().chain(d.tabs[..index].iter().rev()).find(|t|manual_discard::selectable(t.lifecycle)).or_else(||d.tabs.first()).map(|t|t.id)
++            d.tabs[index..].iter().chain(d.tabs[..index].iter().rev()).filter(|t|manual_discard::selectable(t.lifecycle)).min_by_key(|t|t.data.group_id!=d.groups.active).or_else(||d.tabs.first()).map(|t|t.id)
+         } else {
+             Some(d.active)
+         };
+@@ -1315,7 +1328,7 @@ fn remove_tab(s: &State, id: u64) {
+         let home = s.borrow().home.clone();
+         new_tab(
+             s,
+-            SavedTab { pinned:false,
++            SavedTab { group_id:None, pinned:false,
+                 url: home,
+                 title: "Новая вкладка".into(),
+             },
+@@ -1369,6 +1382,7 @@ fn action(s: &State, command: i32) {
+         7110 => game_control::update(s, power_state::Event::ToggleGame),
+         power_state::TOGGLE => game_control::update(s, power_state::Event::ToggleEco),
+         power_state::AUTO => game_control::setting(s),
++        group_data::OPEN=>groups_ui::open(s,None),
+         7100=>resource_panel::show(s),
+         7101=>resource_panel::close(s),
+         7103..=7107=>resource_panel::choose(s,command),
+@@ -1440,7 +1454,7 @@ fn action(s: &State, command: i32) {
+             let home = s.borrow().home.clone();
+             new_tab(
+                 s,
+-                SavedTab { pinned:false,
++                SavedTab { group_id:None, pinned:false,
+                     url: home,
+                     title: "Новая вкладка".into(),
+                 },
+@@ -1461,15 +1475,16 @@ fn action(s: &State, command: i32) {
+         9 => {
+             let tab = s.borrow_mut().closed.pop();
+             if let Some(t) = tab {
+-                new_tab(s, t, true);
++                new_tab_in(s, t, true);
+             }
+         }
+         10 | 11 => {
+             let d = s.borrow();
+-            let i = d.tabs.iter().position(|t| t.id == d.active).unwrap_or(0);
+-            let n = d.tabs.len();
++            let ids = d.tabs.iter().filter(|t|t.data.group_id==d.groups.active && manual_discard::selectable(t.lifecycle)).map(|t|t.id).collect::<Vec<_>>();
++            let i = ids.iter().position(|id| *id == d.active).unwrap_or(0);
++            let n = ids.len();
+             if n > 0 {
+-                let next = d.tabs[(i + if command == 10 { 1 } else { n - 1 }) % n].id;
++                let next = ids[(i + if command == 10 { 1 } else { n - 1 }) % n];
+                 drop(d);
+                 activate(s, next);
+             }
+@@ -1633,7 +1648,7 @@ fn on_before_close(&self,_browser:Option<&mut Browser>){
+     };
+     match reason{
+         CloseReason::User=>remove_tab(&self.state,self.id),
+-        CloseReason::Discard=>finish_discard(&self.state,self.id),
++        CloseReason::Discard=>{finish_discard(&self.state,self.id);groups::completed(&self.state,self.id);},
+     }
+ }}}
+ #[path="auto_discard.rs"]
+@@ -1871,17 +1886,19 @@ pub fn launch() {
+     let mut selected = 0;
+     let mut engine = "google".to_string();
+     let mut initial = vec![];
++    let mut metadata = (vec![], None);
+     if let Some(session) = saved {
++        metadata = (session.groups, session.active_group);
+         engine = if session.engine == "yandex" {
+             "yandex".into()
+         } else {
+             "google".into()
+         };
+         home=design::home(&appearance,&engine);
+-        selected = session.active;
+-        for mut tab in session.tabs.into_iter().take(32) {
++        for (index, mut tab) in session.tabs.into_iter().take(32).enumerate() {
+             if let Some(url) = safe_url(&tab.url, &home) {
+                 tab.url = url;
++                if index == session.active { selected = initial.len(); }
+                 initial.push(tab);
+             }
+         }
+@@ -1889,7 +1906,8 @@ pub fn launch() {
+     let explicit = global_switch("url");
+     if !explicit.is_empty() {
+         if let Some(url) = safe_url(&explicit, &home) {
+-            initial = vec![SavedTab { pinned:false,
++            metadata = Default::default();
++            initial = vec![SavedTab { group_id:None, pinned:false,
+                 url,
+                 title: "Загрузка…".into(),
+             }];
+@@ -1897,14 +1915,15 @@ pub fn launch() {
+         }
+     }
+     if initial.is_empty() {
+-        initial.push(SavedTab { pinned:false,
++        initial.push(SavedTab { group_id:None, pinned:false,
+             url: home.clone(),
+             title: "Новая вкладка".into(),
+         });
+     }
+-    open_window(profile,appearance,engine,home,initial,selected,false);
++    let (groups, selected) = group_data::Book::restore(metadata.0, &mut initial, selected, metadata.1);
++    open_window(profile,appearance,engine,home,initial,selected,false,groups);
+ }
+-fn open_window(profile:PathBuf,appearance:design::Preferences,engine:String,home:String,initial:Vec<SavedTab>,selected:usize,private:bool){
++fn open_window(profile:PathBuf,appearance:design::Preferences,engine:String,home:String,initial:Vec<SavedTab>,selected:usize,private:bool,groups:group_data::Book){
+     let context=if private{request_context_create_context(Some(&RequestContextSettings::default()),None)}else{request_context_get_global_context()};
+     if context.is_none(){return}
+     let privacy=privacy::read(&profile,private);
+@@ -1955,6 +1974,7 @@ fn open_window(profile:PathBuf,appearance:design::Preferences,engine:String,home
+         checking_save: false,
+         writer: Default::default(),
+         changes: Default::default(),
++        groups,
+         closed: vec![],
+         error: None,
+     }));
+diff --git a/examples/cefsimple/src/shared/site.rs b/examples/cefsimple/src/shared/site.rs
+index d701dc5..f585326 100644
+--- a/examples/cefsimple/src/shared/site.rs
++++ b/examples/cefsimple/src/shared/site.rs
+@@ -259,7 +259,7 @@ pub(super) fn popup(
+     let id = s.borrow().next_id;
+     new_tab(
+         s,
+-        SavedTab { pinned:false,
++        SavedTab { group_id:None, pinned:false,
+             url,
+             title: "Новое окно".into(),
+         },
+@@ -323,7 +323,7 @@ wrap_task! {struct SiteCheck{state:State,tick:u32}impl Task{fn execute(&self){
+             self.state.borrow_mut().site.discard_result = result;
+         },
+         "native_action"=>{if let Some(c)=v["command"].as_i64(){if (1..=82).contains(&c){action(&self.state,c as i32);}}},
+-        "new_tab"=>{if let Some(url)=v["url"].as_str().and_then(|u|safe_url(u,"")){new_tab(&self.state,SavedTab{ pinned:false,url,title:"Тестовая вкладка".into()},true);}},
++        "new_tab"=>{if let Some(url)=v["url"].as_str().and_then(|u|safe_url(u,"")){new_tab(&self.state,SavedTab{ group_id:None, pinned:false,url,title:"Тестовая вкладка".into()},true);}},
+         "select"=>{if let Some(index)=v["index"].as_u64(){let id=self.state.borrow().tabs.get(index as usize).map(|t|t.id);if let Some(id)=id{activate(&self.state,id);}}},
+         "close_others"=>{let ids={let d=self.state.borrow();d.tabs.iter().filter(|t|t.id!=d.active).map(|t|t.id).collect::<Vec<_>>()};for id in ids{close_tab(&self.state,id);}},
+         "close_tab"=>{let id=self.state.borrow().active;close_tab(&self.state,id);},
+@@ -338,6 +338,7 @@ wrap_task! {struct SiteCheck{state:State,tick:u32}impl Task{fn execute(&self){
+         counts.insert("media_sessions_count", sessions as u64);
+         counts.insert("media_pending_count", pending as u64);
+         report["diagnostics"] = serde_json::json!(counts);
++        diagnostics::publish_groups(&mut report["diagnostics"], d.groups.groups.len(), d.groups.active.as_deref());
+         report["diagnostics"]["battery_percent"] = serde_json::json!(diagnostics::battery_percent());
+         report["discard_warnings"] = serde_json::json!(d.tabs.iter().filter_map(|t|{
+             let warnings=scroll::discard_warnings_for(t);
+diff --git a/examples/cefsimple/src/shared/tabs.rs b/examples/cefsimple/src/shared/tabs.rs
+index 6b8f937..4bb196f 100644
+--- a/examples/cefsimple/src/shared/tabs.rs
++++ b/examples/cefsimple/src/shared/tabs.rs
+@@ -48,13 +48,14 @@ pub(super) fn normalize(s: &State) {
+     }
+ }
+ pub(super) fn move_to(s:&State,id:u64,target:u64){if id==target{return}let changed={let mut d=s.borrow_mut();let a=d.tabs.iter().position(|t|t.id==id);let b=d.tabs.iter().position(|t|t.id==target);if let(Some(a),Some(b))=(a,b){if d.tabs[a].data.pinned!=d.tabs[b].data.pinned{return}let tab=d.tabs.remove(a);d.tabs.insert(b,tab);true}else{false}};if changed{normalize(s);invalidate(s,|u|u.layout=true);dirty(s);}}
+-pub(super) fn command(s:&State,c:i32){let id=s.borrow().active;if c==80{{let mut d=s.borrow_mut();if let Some(t)=d.tabs.iter_mut().find(|t|t.id==id){t.data.pinned=!t.data.pinned;}}normalize(s);invalidate(s,|u|{u.layout=true;u.mark_tab_changed(id)});dirty(s);}else{let target={let d=s.borrow();d.tabs.iter().position(|t|t.id==id).and_then(|i|if c==81{i.checked_sub(1)}else{(i+1<d.tabs.len()).then_some(i+1)}).map(|i|d.tabs[i].id)};if let Some(target)=target{move_to(s,id,target)}}}
++pub(super) fn command(s:&State,c:i32){let id=s.borrow().active;if c==80{{let mut d=s.borrow_mut();if let Some(t)=d.tabs.iter_mut().find(|t|t.id==id){t.data.pinned=!t.data.pinned;}}normalize(s);invalidate(s,|u|{u.layout=true;u.mark_tab_changed(id)});dirty(s);}else{let target={let d=s.borrow();let ids=d.tabs.iter().filter(|t|t.data.group_id==d.groups.active).map(|t|t.id).collect::<Vec<_>>();ids.iter().position(|&x|x==id).and_then(|i|if c==81{i.checked_sub(1)}else{Some(i+1)}).and_then(|i|ids.get(i).copied())};if let Some(target)=target{move_to(s,id,target)}}}
+ wrap_task!{struct DragTask{state:Weak<RefCell<Shell>>,source:u64,target:u64}impl Task{fn execute(&self){if let Some(s)=self.state.upgrade(){move_to(&s,self.source,self.target);activate(&s,self.source);}}}}
+ wrap_task!{struct PinTask{state:Weak<RefCell<Shell>>,id:u64}impl Task{fn execute(&self){if let Some(s)=self.state.upgrade(){activate(&s,self.id);command(&s,80);}}}}
+ 
+ const DISCARD:i32=83;
+ wrap_task!{struct TabAction{state:Weak<RefCell<Shell>>,id:u64,command:i32}impl Task{fn execute(&self){
+     let Some(s)=self.state.upgrade() else{return};
++    if self.command==group_data::MOVE {groups_ui::open(&s,Some(self.id));return}
+     if self.command==DISCARD {
+         discard_dialog::request(&s,self.id);
+         return
+@@ -64,7 +65,7 @@ wrap_task!{struct TabAction{state:Weak<RefCell<Shell>>,id:u64,command:i32}impl T
+     if s.borrow().active==self.id {action(&s,self.command);}
+ }}}
+ wrap_menu_model_delegate!{struct TabMenu{state:State,id:u64}impl MenuModelDelegate{fn execute_command(&self,_model:Option<&mut MenuModel>,command:i32,_flags:EventFlags){let mut task=TabAction::new(Shared::downgrade(&self.state),self.id,command);post_task(ThreadId::UI,Some(&mut task));}}}
+-wrap_task!{struct ShowTabMenu{state:Weak<RefCell<Shell>>,id:u64,x:i32,y:i32}impl Task{fn execute(&self){let Some(s)=self.state.upgrade()else{return};let(w,pinned,unload)={let d=s.borrow();let Some(t)=d.tabs.iter().find(|t|t.id==self.id)else{return};(d.window.clone(),t.data.pinned,match can_discard(&d,self.id,true,None){Ok(_)|Err(DiscardError::NeedsConfirmation(_))=>Some(1),Err(DiscardError::Blocked(_))=>Some(0),_=>None})};let Some(w)=w else{return};let mut delegate=TabMenu::new(s.clone(),self.id);if let Some(mut menu)=menu_model_create(Some(&mut delegate)){for(c,label)in [(80,if pinned{"Открепить вкладку"}else{"Закрепить вкладку"}),(81,"Переместить влево"),(82,"Переместить вправо"),(8,"Закрыть вкладку")]{menu.add_item(c,Some(&CefString::from(label)));}if let Some(enabled)=unload{menu.add_item(DISCARD,Some(&CefString::from("Выгрузить")));menu.set_enabled(DISCARD,enabled);}
++wrap_task!{struct ShowTabMenu{state:Weak<RefCell<Shell>>,id:u64,x:i32,y:i32}impl Task{fn execute(&self){let Some(s)=self.state.upgrade()else{return};let(w,pinned,unload)={let d=s.borrow();let Some(t)=d.tabs.iter().find(|t|t.id==self.id)else{return};(d.window.clone(),t.data.pinned,match can_discard(&d,self.id,true,None){Ok(_)|Err(DiscardError::NeedsConfirmation(_))=>Some(1),Err(DiscardError::Blocked(_))=>Some(0),_=>None})};let Some(w)=w else{return};let mut delegate=TabMenu::new(s.clone(),self.id);if let Some(mut menu)=menu_model_create(Some(&mut delegate)){for(c,label)in [(80,if pinned{"Открепить вкладку"}else{"Закрепить вкладку"}),(81,"Переместить влево"),(82,"Переместить вправо"),(group_data::MOVE,"Переместить в группу…"),(8,"Закрыть вкладку")]{menu.add_item(c,Some(&CefString::from(label)));}if let Some(enabled)=unload{menu.add_item(DISCARD,Some(&CefString::from("Выгрузить")));menu.set_enabled(DISCARD,enabled);}
+ let r=w.client_area_bounds_in_screen();w.show_menu(Some(&mut menu),Some(&Point{x:r.x+self.x,y:r.y+self.y}),MenuAnchorPosition::TOPLEFT);}}}}
+ #[cfg(target_os="windows")]
+ mod native{

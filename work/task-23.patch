@@ -1,0 +1,734 @@
+diff --git a/examples/cefsimple/src/shared/diagnostics.rs b/examples/cefsimple/src/shared/diagnostics.rs
+index e4bdecb..41382ce 100644
+--- a/examples/cefsimple/src/shared/diagnostics.rs
++++ b/examples/cefsimple/src/shared/diagnostics.rs
+@@ -18,6 +18,17 @@ pub(crate) fn game_switch(on: bool) {
+         hit::game_mode_disable_count();
+     }
+ }
++static BUDGET_MB: AtomicU64 = AtomicU64::new(0);
++static BUDGET_ELEVATED: AtomicU64 = AtomicU64::new(0);
++static BUDGET_HIGH: AtomicU64 = AtomicU64::new(0);
++static BUDGET_CRITICAL: AtomicU64 = AtomicU64::new(0);
++pub(crate) fn budget(mb: u32, p: super::resource_monitor::PressurePolicy) {
++    if !enabled() { return; }
++    BUDGET_MB.store(mb.into(), Relaxed);
++    BUDGET_ELEVATED.store(p.elevated_private_bytes, Relaxed);
++    BUDGET_HIGH.store(p.high_private_bytes, Relaxed);
++    BUDGET_CRITICAL.store(p.critical_private_bytes, Relaxed);
++}
+ static LITE_HOME: AtomicBool = AtomicBool::new(false);
+ pub(crate) fn lite_home(enabled_now: bool) {
+     if enabled() { LITE_HOME.store(enabled_now, Relaxed); }
+@@ -54,6 +65,10 @@ macro_rules! counters {
+         pub fn snapshot() -> Vec<(&'static str, u64)> {
+             let mut data = vec![$((stringify!($name), values::$name.load(Relaxed))),+];
+             data.push(("game_mode_enabled", u64::from(GAME_WINDOWS.load(Relaxed) > 0)));
++            data.push(("memory_budget_mb", BUDGET_MB.load(Relaxed)));
++            data.push(("memory_budget_effective_threshold_elevated", BUDGET_ELEVATED.load(Relaxed)));
++            data.push(("memory_budget_effective_threshold_high", BUDGET_HIGH.load(Relaxed)));
++            data.push(("memory_budget_effective_threshold_critical", BUDGET_CRITICAL.load(Relaxed)));
+             data.push(("lite_home_enabled", u64::from(LITE_HOME.load(Relaxed))));
+             data.push(("resource_profile_active", ACTIVE_PROFILE.load(Relaxed)));
+             data.extend(lifecycle_snapshot());
+@@ -123,6 +138,7 @@ counters!(
+     resource_profile_change_count,
+     resource_profile_saved_count,
+     resource_profile_load_failed_count,
++    memory_budget_exceeded_count,
+     lite_home_newtab_count,
+     lite_home_toggle_count,
+     command_palette_opened_count,
+diff --git a/examples/cefsimple/src/shared/memory_budget.rs b/examples/cefsimple/src/shared/memory_budget.rs
+new file mode 100644
+index 0000000..43fe2a7
+--- /dev/null
++++ b/examples/cefsimple/src/shared/memory_budget.rs
+@@ -0,0 +1,267 @@
++//! Decimal MB, in the same units as the monitor's profile thresholds.
++use super::resource_monitor::PressurePolicy;
++use serde::{Deserialize, Serialize};
++
++#[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
++#[serde(transparent)]
++pub(crate) struct Budget(u32);
++pub(crate) const FOCUS: i32 = 7210;
++pub(crate) const APPLY: i32 = 7211;
++impl Budget {
++    pub fn deserialize_optional<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
++        Ok(Option::<Self>::deserialize(d)?.unwrap_or_default())
++    }
++    pub fn parse(input: &str) -> Option<Self> {
++        let text = input.trim();
++        if text.is_empty() || !text.bytes().all(|c| c.is_ascii_digit()) {
++            return None;
++        }
++        text.parse::<u32>().ok().map(Self)
++    }
++    pub fn mb(self) -> u32 {
++        self.0
++    }
++    pub fn bytes(self) -> u64 {
++        u64::from(self.0) * 1_000_000
++    }
++    pub fn policy(self) -> Option<PressurePolicy> {
++        let n = self.bytes();
++        (n != 0).then_some(PressurePolicy {
++            elevated_private_bytes: n * 90 / 100,
++            high_private_bytes: n,
++            critical_private_bytes: n * 115 / 100,
++        })
++    }
++    pub fn exceeded(self, total: u64) -> bool {
++        self.0 != 0 && total > self.bytes()
++    }
++    pub fn summary(
++        self,
++        total: Option<u64>,
++        active: Option<u64>,
++        eligible: usize,
++    ) -> (String, String) {
++        let Some(p) = self.policy() else {
++            return (
++                "Бюджет выключен · 0 = выкл.".into(),
++                "Действуют пороги профиля. Укажите целое число в МБ.".into(),
++            );
++        };
++        let base = format!("Бюджет {} МБ", self.0);
++        let thresholds = format!(
++            "Elevated / High / Critical: {:.2} / {} / {:.2} МБ",
++            p.elevated_private_bytes as f64 / 1e6,
++            self.0,
++            p.critical_private_bytes as f64 / 1e6
++        );
++        let Some(total) = total else {
++            return (format!("{base} · нет полного замера"), thresholds);
++        };
++        if !self.exceeded(total) {
++            return (
++                format!(
++                    "{base} · {:.0}%",
++                    100.0 * total as f64 / self.bytes() as f64
++                ),
++                thresholds,
++            );
++        }
++
++        let hint = if active.is_some_and(|n| self.exceeded(n)) {
++            "Оценка активной вкладки выше цели. Вкладка защищена. Увеличьте бюджет или закройте тяжёлую страницу вручную."
++        } else if eligible == 0 {
++            "Нет доступных фоновых вкладок для выгрузки. Увеличьте бюджет или закройте ненужные вкладки."
++        } else {
++            "Нажмите «Освободить память» или увеличьте бюджет. Активная вкладка останется открытой."
++        };
++        (
++            format!(
++                "Превышение бюджета: {} / {} МБ",
++                total.div_ceil(1_000_000),
++                self.0
++            ),
++            format!("{base}. {hint}\n{thresholds}"),
++        )
++    }
++}
++#[cfg(test)]
++mod tests {
++    use super::*;
++    #[test]
++    fn off() {
++        assert!(Budget::default().policy().is_none());
++        assert!(!Budget(0).exceeded(u64::MAX))
++    }
++    #[test]
++    fn presets() {
++        for n in [512, 1024, 1536, 2048, 3072, 4096, 8192, 1729] {
++            assert_eq!(Budget::parse(&n.to_string()), Some(Budget(n)));
++        }
++    }
++    #[test]
++    fn malformed() {
++        for s in ["", "-2", "1.5", "9e4", "4294967296", "abc"] {
++            assert_eq!(Budget::parse(s), None)
++        }
++    }
++    #[test]
++    fn thresholds() {
++        let p = Budget(1536).policy().unwrap();
++        assert_eq!(
++            [
++                p.elevated_private_bytes,
++                p.high_private_bytes,
++                p.critical_private_bytes
++            ],
++            [1_382_400_000, 1_536_000_000, 1_766_400_000]
++        );
++    }
++    #[test]
++    fn boundary() {
++        assert!(!Budget(512).exceeded(512_000_000));
++        assert!(Budget(512).exceeded(512_000_001));
++    }
++    #[test]
++    fn large() {
++        assert_eq!(
++            Budget(u32::MAX).policy().unwrap().critical_private_bytes,
++            u64::from(u32::MAX) * 1_150_000
++        )
++    }
++    #[test]
++    fn active() {
++        let (label, help) = Budget(512).summary(Some(800_000_000), Some(600_000_000), 0);
++        assert!(label.contains("800 / 512 МБ"));
++        assert!(help.contains("защищена"))
++    }
++    #[test]
++    fn no_candidates() {
++        assert!(
++            Budget(512)
++                .summary(Some(600_000_000), None, 0)
++                .1
++                .contains("Нет доступных")
++        )
++    }
++    #[test]
++    fn partial() {
++        assert!(Budget(512).summary(None, None, 0).0.contains("нет полного"))
++    }
++}
++#[cfg(test)]
++mod integration {
++    use super::super::{
++        resource_governor::{GovernorAction, ResourceGovernor, TabFacts},
++        resource_monitor::{MemoryPressure, ResourceMonitor, ResourceSample},
++        resource_profiles::{Profile, ProfileSettings},
++    };
++    use super::*;
++    fn high(p: Profile, b: u32) -> u64 {
++        let mut m = ResourceMonitor::default();
++        let mut g = ResourceGovernor::default();
++        m.set_budget_policy(Budget(b).policy());
++        p.install(&mut m, &mut g);
++        m.effective_policy().high_private_bytes
++    }
++    #[test]
++    fn off_profile() {
++        assert_eq!(high(Profile::Balanced, 0), 1_600_000_000);
++        assert_eq!(high(Profile::Work, 0), 2_000_000_000)
++    }
++    #[test]
++    fn balanced_override() {
++        assert_eq!(high(Profile::Balanced, 1536), 1_536_000_000)
++    }
++    #[test]
++    fn minimal_override() {
++        assert_eq!(high(Profile::Minimal, 3072), 3_072_000_000)
++    }
++    #[test]
++    fn profile_switch() {
++        let mut m = ResourceMonitor::default();
++        let mut g = ResourceGovernor::default();
++        m.set_budget_policy(Budget(1536).policy());
++        for (p, n) in [
++            (Profile::Balanced, 3),
++            (Profile::Minimal, 1),
++            (Profile::Game, 0),
++            (Profile::Work, 5),
++        ] {
++            p.install(&mut m, &mut g);
++            assert_eq!(m.effective_policy().high_private_bytes, 1_536_000_000);
++            assert_eq!(g.policy.recent_tabs_limit, n)
++        }
++        m.set_budget_policy(None);
++        assert_eq!(m.effective_policy().high_private_bytes, 2_000_000_000);
++        Profile::Minimal.install(&mut m, &mut g);
++        assert_eq!(m.effective_policy().high_private_bytes, 1_200_000_000);
++    }
++    #[test]
++    fn edit() {
++        let mut m = ResourceMonitor::default();
++        for (input, level) in [
++            ("3072", MemoryPressure::Normal),
++            ("1536", MemoryPressure::High),
++            ("512", MemoryPressure::Critical),
++            ("0", MemoryPressure::High),
++        ] {
++            m.set_budget_policy(Budget::parse(input).unwrap().policy());
++            m.record(ResourceSample {
++                total_private_bytes: 1_550_000_000,
++                ..Default::default()
++            });
++            assert_eq!(m.latest_pressure(), level);
++        }
++    }
++    #[test]
++    fn active_safe() {
++        let mut m = ResourceMonitor::default();
++        let mut g = ResourceGovernor::default();
++        Profile::Game.install(&mut m, &mut g);
++        m.set_budget_policy(Budget(1500).policy());
++        m.record(ResourceSample {
++            total_private_bytes: 2_100_000_000,
++            ..Default::default()
++        });
++        assert_eq!(m.latest_pressure(), MemoryPressure::Critical);
++        g.plan(
++            &m,
++            Some(7),
++            &mut [TabFacts {
++                id: 7,
++                ..Default::default()
++            }],
++        );
++        assert!(!g.actions_planned.iter().any(|a| matches!(
++            a,
++            GovernorAction::DiscardCandidate(_) | GovernorAction::DiscardBatch(_)
++        )));
++    }
++    #[test]
++    fn legacy() {
++        let cfg: ProfileSettings =
++            serde_json::from_str(r#"{"version":1,"active":"work"}"#).unwrap();
++        assert_eq!(cfg.memory_budget_mb, Budget(0));
++        assert_eq!(cfg.active, Profile::Work)
++    }
++    #[test]
++    fn null_off() {
++        let c: ProfileSettings =
++            serde_json::from_str(r#"{"version":1,"active":"minimal","memory_budget_mb":null}"#)
++                .unwrap();
++        assert_eq!(c.active, Profile::Minimal);
++        assert_eq!(c.memory_budget_mb, Budget(0));
++    }
++    #[test]
++    fn persisted() {
++        let dir = std::env::temp_dir().join(format!("budget23-{}", std::process::id()));
++        let mut cfg = ProfileSettings::default();
++        cfg.memory_budget_mb = Budget(1536);
++        for profile in Profile::ALL {
++            cfg.active = profile;
++            cfg.save(&dir).unwrap();
++            assert_eq!(ProfileSettings::load(&dir), cfg)
++        }
++        std::fs::remove_dir_all(dir).unwrap();
++    }
++}
+diff --git a/examples/cefsimple/src/shared/mod.rs b/examples/cefsimple/src/shared/mod.rs
+index e877093..cbbb2fc 100644
+--- a/examples/cefsimple/src/shared/mod.rs
++++ b/examples/cefsimple/src/shared/mod.rs
+@@ -13,6 +13,7 @@ mod diagnostics;
+ pub mod resource_monitor;
+ pub mod resource_governor;
+ mod resource_profiles;
++mod memory_budget;
+ mod tab_lifecycle;
+ mod manual_discard;
+ mod scroll_renderer;
+diff --git a/examples/cefsimple/src/shared/palette_model.rs b/examples/cefsimple/src/shared/palette_model.rs
+index d2b70eb..4a81184 100644
+--- a/examples/cefsimple/src/shared/palette_model.rs
++++ b/examples/cefsimple/src/shared/palette_model.rs
+@@ -72,6 +72,7 @@ pub(super) fn catalog(game: bool, pinned: bool) -> Vec<Entry> {
+         ("Вперёд", "forward вперед", Action(2)),
+         ("Обновить / остановить    F5", "reload stop", Action(3)),
+         ("Полный экран    F11", "fullscreen", Action(12)),
++        ("Бюджет памяти · задать лимит", "set memory budget ram", Action(super::memory_budget::FOCUS)),
+         ("Выход · закрыть окно", "quit exit", Exit),
+     ];
+     list.into_iter()
+@@ -178,7 +179,7 @@ mod tests {
+     }
+     #[test]
+     fn empty() {
+-        assert_eq!(search("  ").len(), 21)
++        assert_eq!(search("  ").len(), 22)
+     }
+     #[test]
+     fn case() {
+@@ -214,7 +215,7 @@ mod tests {
+         for _ in 0..30 {
+             m.key(40);
+         }
+-        assert_eq!(m.visible(15), 15..21);
++        assert_eq!(m.visible(15), 15..22);
+         assert_eq!(m.key(13), Step::Run(Exit))
+     }
+     #[test]
+@@ -228,6 +229,12 @@ mod tests {
+         assert_eq!(m.selected, 0)
+     }
+     #[test]
++    fn budget_command() {
++        let mut m = model();
++        m.filter("set memory budget");
++        assert_eq!(m.key(13), Step::Run(Action(super::super::memory_budget::FOCUS)));
++    }
++    #[test]
+     fn labels() {
+         let m = Model::new(true, true);
+         assert!(m.entries[4].label.contains("Выключить"));
+diff --git a/examples/cefsimple/src/shared/resource_monitor.rs b/examples/cefsimple/src/shared/resource_monitor.rs
+index d26b4ea..6c0404b 100644
+--- a/examples/cefsimple/src/shared/resource_monitor.rs
++++ b/examples/cefsimple/src/shared/resource_monitor.rs
+@@ -71,16 +71,24 @@ pub struct ResourceMonitor {
+     ring: VecDeque<ResourceSample>,
+     pressure: MemoryPressure,
+     policy: PressurePolicy,
++    budget_policy: Option<PressurePolicy>,
+ }
+ impl ResourceMonitor {
+     pub(crate) fn set_pressure_policy(&mut self, policy: PressurePolicy) {
+         self.policy = policy;
+     }
++    pub(crate) fn set_budget_policy(&mut self, policy: Option<PressurePolicy>) {
++        self.budget_policy = policy;
++    }
++    pub(crate) fn effective_policy(&self) -> PressurePolicy {
++        self.budget_policy.unwrap_or(self.policy)
++    }
+     pub fn record(&mut self, sample: ResourceSample) {
+-        let mut next = classify(&sample, &self.policy);
++        let policy = self.effective_policy();
++        let mut next = classify(&sample, &policy);
+         if next < self.pressure {
+             // Release each previously crossed level at <= 90%, even on a multi-level drop.
+-            for (level, threshold) in self.policy.levels() {
++            for (level, threshold) in policy.levels() {
+                 if level <= self.pressure
+                     && u128::from(sample.total_private_bytes) * 10 > u128::from(threshold) * 9
+                 {
+diff --git a/examples/cefsimple/src/shared/resource_panel.rs b/examples/cefsimple/src/shared/resource_panel.rs
+index 428f6cc..7a10948 100644
+--- a/examples/cefsimple/src/shared/resource_panel.rs
++++ b/examples/cefsimple/src/shared/resource_panel.rs
+@@ -19,6 +19,10 @@ pub(super) struct Dock {
+     height: Shared<Cell<i32>>,
+     labels: Shared<Vec<LabelButton>>,
+     rows: Shared<Vec<Row>>,
++    budget: Textfield,
++    budget_title: LabelButton,
++    budget_apply: LabelButton,
++    budget_status: LabelButton,
+     release: LabelButton,
+     game: LabelButton,
+     profiles: LabelButton,
+@@ -161,6 +165,20 @@ pub(super) fn show(s: &State) {
+         height: 32,
+     }));
+     close.set_accessible_name(Some(&CefString::from("Закрыть ресурсы")));
++    let editor = line(&panel, 46);
++    let budget_title = button(s, &editor, 0, "Лимит, МБ", false);
++    budget_title.set_minimum_size(Some(&Size { width: 90, height: 30 }));
++    let budget = textfield_create(None).unwrap();
++    budget.set_accessible_name(Some(&CefString::from("Бюджет памяти в МБ, 0 выключает лимит")));
++    let mb = s.borrow().profile_settings.memory_budget_mb.mb();
++    budget.set_text(Some(&CefString::from(mb.to_string().as_str())));
++    editor.add_child_view(Some(&mut View::from(&budget)));
++    if let Some(layout) = editor.get_layout().and_then(|l| l.as_box_layout()) {
++        layout.set_flex_for_view(Some(&mut View::from(&budget)), 1);
++    }
++    let budget_apply = button(s, &editor, memory_budget::APPLY, "Применить", false);
++    budget_apply.set_minimum_size(Some(&Size { width: 106, height: 30 }));
++    let budget_status = button(s, &line(&panel, 34), 0, "", true);
+     let height = Shared::new(Cell::new(1));
+     let mut size = ListSize::new(height.clone());
+     let body = panel_create(Some(&mut size)).unwrap();
+@@ -223,6 +241,10 @@ pub(super) fn show(s: &State) {
+         height,
+         labels: Shared::new(labels),
+         rows: Shared::new(rows),
++        budget,
++        budget_title,
++        budget_apply,
++        budget_status,
+         release,
+         profiles,
+         game,
+@@ -273,6 +295,41 @@ fn candidates(d: &Shell) -> data::Selection {
+     out
+ }
+ 
++pub(super) fn focus_budget(s: &State) {
++    if s.borrow().resource_panel.is_none() { show(s); }
++    let field = s.borrow().resource_panel.as_ref().map(|p| p.budget.clone());
++    if let Some(field) = field {
++        field.request_focus();
++        field.select_all(0);
++    }
++}
++pub(super) fn apply_budget(s: &State) {
++    let Some(field) = s.borrow().resource_panel.as_ref().map(|p| p.budget.clone()) else { return };
++    let input = CefString::from(&field.text()).to_string();
++    {
++        let mut d = s.borrow_mut();
++        if d.closing || d.resource_panel.is_none() { return; }
++        let message = if let Some(budget) = memory_budget::Budget::parse(&input) {
++            // The persisted B3 profile stays independent of temporary Game Mode.
++            let mut cfg = d.profile_settings;
++            cfg.memory_budget_mb = budget;
++            if !d.private && cfg.save(&d.profile).is_err() {
++                "Ошибка записи profiles.json".to_string()
++            } else {
++                if cfg != d.profile_settings { d.budget_exceeded = false; }
++                d.profile_settings = cfg;
++                d.resources.set_budget_policy(budget.policy());
++                report_budget(&d);
++                if d.private { "Применено только для этого окна".into() }
++                else if budget.mb() == 0 { "Действуют пороги профиля".into() }
++                else { format!("Применён бюджет {} МБ", budget.mb()) }
++            }
++        } else { "Введите целое число МБ, 0 = выключить".into() };
++        d.resource_panel.as_mut().unwrap().message = Some(message);
++    }
++    refresh(s);
++}
++
+ pub(super) fn choose(s: &State, cmd: i32) {
+     {
+         let mut d = s.borrow_mut();
+@@ -295,7 +352,9 @@ pub(super) fn choose(s: &State, cmd: i32) {
+             7104..=7107 if p.draft.is_some() => p.draft = Some(Profile::ALL[(cmd - 7104) as usize]),
+             7108 => {
+                 let Some(next) = p.draft else { return };
+-                if !d.private && next.save(&d.profile).is_err() {
++                let mut cfg = d.profile_settings;
++                cfg.active = next;
++                if !d.private && cfg.save(&d.profile).is_err() {
+                     d.resource_panel.as_mut().unwrap().message =
+                         Some("Ошибка записи profiles.json".into());
+                 } else {
+@@ -312,6 +371,8 @@ pub(super) fn choose(s: &State, cmd: i32) {
+                     } = &mut *d;
+                     next.install(resources, governor);
+                     d.resource_profile = next;
++                    d.profile_settings = cfg;
++                    report_budget(&d);
+                     let p = d.resource_panel.as_mut().unwrap();
+                     p.draft = None;
+                     p.message = Some(format!("Применён профиль {}", next.name()));
+@@ -388,7 +449,7 @@ fn text(b: &LabelButton, t: &str) {
+ 
+ pub(super) fn refresh(s: &State) {
+     use TabLifecycle::*;
+-    let (dock, prefs, lines, color, items) = {
++    let (dock, prefs, lines, color, items, budget_info, exceeded) = {
+         let d = s.borrow();
+         let Some(p) = &d.resource_panel else { return };
+         if d.closing || d.window.is_none() || d.manual_fullscreen || d.page_fullscreen.is_some() {
+@@ -488,12 +549,30 @@ pub(super) fn refresh(s: &State) {
+         if let Some(msg) = &p.message {
+             *lines.last_mut().unwrap() = msg.clone();
+         }
+-        (p.clone(), prefs, lines, color, items)
++        let budget = d.profile_settings.memory_budget_mb;
++        let exceeded = valid.is_some_and(|x| budget.exceeded(x.total_private_bytes));
++        let info = budget.summary(valid.map(|x| x.total_private_bytes),
++            valid.and_then(|x| x.per_tab_estimate.get(&d.active).copied()), selected.ids.len());
++        if p.draft.is_some() && budget.mb() > 0 && p.message.is_none() {
++            *lines.last_mut().unwrap() = "Пороги заменены бюджетом · интервал 15 с".into();
++        }
++        (p.clone(), prefs, lines, color, items, info, exceeded)
+     };
+     diagnostics::hit::resource_panel_refresh_count();
+     let (bg, fg, _, accent) = design::colors(&prefs);
+     dock.panel.set_background_color(bg);
+     dock.body.set_background_color(bg);
++    design::button(&dock.budget_title, &prefs, false);
++    design::button(&dock.budget_apply, &prefs, true);
++    design::button(&dock.budget_status, &prefs, false);
++    let status_color = if exceeded {
++        if prefs.light { 0xffaa2032 } else { 0xffff8890 }
++    } else { fg };
++    dock.budget_status.set_text_color(ButtonState::DISABLED, status_color);
++    text(&dock.budget_status, &budget_info.0);
++    let hint = CefString::from(budget_info.1.as_str());
++    dock.budget_status.set_tooltip_text(Some(&hint));
++    dock.budget_apply.set_tooltip_text(Some(&hint));
+     for (i, (b, line)) in dock.labels.iter().zip(lines).enumerate() {
+         design::button(b, &prefs, false);
+         text(b, &line);
+diff --git a/examples/cefsimple/src/shared/resource_profiles.rs b/examples/cefsimple/src/shared/resource_profiles.rs
+index d20eb10..e1ae213 100644
+--- a/examples/cefsimple/src/shared/resource_profiles.rs
++++ b/examples/cefsimple/src/shared/resource_profiles.rs
+@@ -5,6 +5,8 @@ use super::{
+ };
+ use std::{fs, io, path::Path};
+ #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
++#[derive(serde::Serialize, serde::Deserialize)]
++#[serde(rename_all = "lowercase")]
+ #[repr(u64)]
+ pub(crate) enum Profile {
+     #[default]
+@@ -55,20 +57,28 @@ impl Profile {
+         });
+         g.set_recent_limit(n);
+     }
++}
++#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
++pub(crate) struct ProfileSettings {
++    version: u32,
++    pub active: Profile,
++    #[serde(default, deserialize_with = "super::memory_budget::Budget::deserialize_optional")]
++    pub memory_budget_mb: super::memory_budget::Budget,
++}
++impl Default for ProfileSettings {
++    fn default() -> Self {
++        Self { version: 1, active: Profile::Balanced, memory_budget_mb: Default::default() }
++    }
++}
++impl ProfileSettings {
+     pub fn load(dir: &Path) -> Self {
+         let read = || -> io::Result<Self> {
+             let path = dir.join("profiles.json");
+             if fs::metadata(&path)?.len() > 4096 {
+                 return Err(io::ErrorKind::InvalidData.into());
+             }
+-            let v: serde_json::Value = serde_json::from_slice(&fs::read(path)?)?;
+-            if v["version"] == 1 {
+-                for p in Self::ALL {
+-                    if v["active"] == p.name().to_ascii_lowercase() {
+-                        return Ok(p);
+-                    }
+-                }
+-            }
++            let v: Self = serde_json::from_slice(&fs::read(path)?)?;
++            if v.version == 1 { return Ok(v); }
+             Err(io::ErrorKind::InvalidData.into())
+         };
+         match read() {
+@@ -78,16 +88,14 @@ impl Profile {
+                     diagnostics::hit::resource_profile_load_failed_count();
+                     eprintln!("profiles.json: {:?}, using Balanced", e.kind());
+                 }
+-                Self::Balanced
++                Self::default()
+             }
+         }
+     }
+     pub fn save(self, dir: &Path) -> io::Result<()> {
+         fs::create_dir_all(dir)?;
+         let tmp = dir.join("profiles.json.tmp");
+-        let bytes = serde_json::to_vec_pretty(
+-            &serde_json::json!({"version":1,"active":self.name().to_ascii_lowercase()}),
+-        )?;
++        let bytes = serde_json::to_vec_pretty(&self)?;
+         fs::write(&tmp, bytes)?;
+         fs::rename(tmp, dir.join("profiles.json"))?;
+         diagnostics::hit::resource_profile_saved_count();
+@@ -168,7 +176,7 @@ mod tests {
+     #[test]
+     fn missing() {
+         let d = temp();
+-        assert_eq!(Profile::load(&d), Profile::Balanced);
++        assert_eq!(ProfileSettings::load(&d).active, Profile::Balanced);
+         fs::remove_dir(d).unwrap();
+     }
+     #[test]
+@@ -180,7 +188,7 @@ mod tests {
+             r#"{"version":1,"active":"other"}"#,
+         ] {
+             fs::write(d.join("profiles.json"), s).unwrap();
+-            assert_eq!(Profile::load(&d), Profile::Balanced);
++            assert_eq!(ProfileSettings::load(&d).active, Profile::Balanced);
+         }
+         fs::remove_dir_all(d).unwrap();
+     }
+@@ -188,18 +196,18 @@ mod tests {
+     fn roundtrip() {
+         let d = temp();
+         for p in Profile::ALL {
+-            p.save(&d).unwrap();
+-            assert_eq!(Profile::load(&d), p);
++            ProfileSettings { active: p, ..Default::default() }.save(&d).unwrap();
++            assert_eq!(ProfileSettings::load(&d).active, p);
+         }
+         fs::remove_dir_all(d).unwrap();
+     }
+     #[test]
+     fn no_invented_settings() {
+         let d = temp();
+-        Profile::Game.save(&d).unwrap();
++        ProfileSettings { active: Profile::Game, ..Default::default() }.save(&d).unwrap();
+         let v: serde_json::Value =
+             serde_json::from_slice(&fs::read(d.join("profiles.json")).unwrap()).unwrap();
+-        assert_eq!(v, serde_json::json!({"version":1,"active":"game"}));
++        assert_eq!(v, serde_json::json!({"version":1,"active":"game","memory_budget_mb":0}));
+         fs::remove_dir_all(d).unwrap();
+     }
+ }
+diff --git a/examples/cefsimple/src/shared/shell.rs b/examples/cefsimple/src/shared/shell.rs
+index ba4cfa8..f5e3892 100644
+--- a/examples/cefsimple/src/shared/shell.rs
++++ b/examples/cefsimple/src/shared/shell.rs
+@@ -121,6 +121,8 @@ use icon_state::{Slot,IconId};
+ pub(super) struct Shell {
+     resources: super::resource_monitor::ResourceMonitor,
+     game_mode: game_mode::GameMode,
++    profile_settings: ProfileSettings,
++    budget_exceeded: bool,
+     resource_profile: Profile,
+     governor: ResourceGovernor,
+     last_auto_discard_at: Option<Instant>,
+@@ -1360,7 +1362,9 @@ fn action(s: &State, command: i32) {
+         53=>privacy::open_private(s),
+         54..=64=>privacy::command(s,command),
+         lite_home::TOGGLE=>design::toggle_lite(s),
+-        7110=>game_control::toggle(s),
++        memory_budget::FOCUS => resource_panel::focus_budget(s),
++        memory_budget::APPLY => resource_panel::apply_budget(s),
++        7110=>{ game_control::toggle(s); report_budget(&s.borrow()); },
+         7100=>resource_panel::show(s),
+         7101=>resource_panel::close(s),
+         7103..=7107=>resource_panel::choose(s,command),
+@@ -1630,7 +1634,13 @@ fn on_before_close(&self,_browser:Option<&mut Browser>){
+ }}}
+ #[path="auto_discard.rs"]
+ mod auto_discard;
+-use super::resource_profiles::Profile;
++use super::resource_profiles::{Profile, ProfileSettings};
++use super::memory_budget;
++fn report_budget(d: &Shell) {
++    if !d.private {
++        diagnostics::budget(d.profile_settings.memory_budget_mb.mb(), d.resources.effective_policy());
++    }
++}
+ use super::resource_governor::{GovernorAction, ResourceGovernor};
+ #[cfg(windows)]
+ fn start_resources(s: &State) {
+@@ -1713,6 +1723,11 @@ fn apply_sample(s: &State, mut sample: super::resource_monitor::ResourceSample)
+         if d.closing || d.window.is_none() || d.governor.worker.is_none() {
+             return;
+         }
++        if !sample.partial && !d.private {
++            let exceeded = d.profile_settings.memory_budget_mb.exceeded(sample.total_private_bytes);
++            if exceeded && !d.budget_exceeded { diagnostics::hit::memory_budget_exceeded_count(); }
++            d.budget_exceeded = exceeded;
++        }
+         d.resources.record(sample);
+         let tabs = d
+             .tabs
+@@ -1887,17 +1902,20 @@ fn open_window(profile:PathBuf,appearance:design::Preferences,engine:String,home
+     if context.is_none(){return}
+     let privacy=privacy::read(&profile,private);
+     diagnostics::hit::shell_created_count();
+-    let resource_profile = if private { Profile::default() } else { Profile::load(&profile) };
++    let profile_settings = if private { ProfileSettings::default() } else { ProfileSettings::load(&profile) };
++    let resource_profile = profile_settings.active;
+     let mut resources = Default::default();
+     let mut governor = ResourceGovernor::default();
+     resource_profile.install(&mut resources, &mut governor);
++    resources.set_budget_policy(profile_settings.memory_budget_mb.policy());
++    if !private { diagnostics::budget(profile_settings.memory_budget_mb.mb(),resources.effective_policy()); }
+     if !private { diagnostics::profile_active(resource_profile as u64); }
+     let state = Shared::new(RefCell::new(Shell {
+         palette: None,
+         resource_panel: None,
+         resource_events: [None;3],
+         game_mode: Default::default(),
+-        resources, resource_profile,
++        resources, resource_profile, profile_settings, budget_exceeded: false,
+         governor,
+         last_auto_discard_at: None,
+         auto_discard_report: Default::default(),

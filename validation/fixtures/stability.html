@@ -1,0 +1,24 @@
+<!doctype html><meta charset="utf-8"><title>Stability forms and RTC</title>
+<style>body{font:18px sans-serif;background:#14201b;color:#eee}input,textarea,button{font:inherit;margin:8px;padding:8px}video{width:320px;height:240px}</style>
+<form action="/submit" method="post"><input id="name" name="name" autocomplete="off"><textarea id="message" name="message"></textarea><button id="submit">Submit fixture</button></form>
+<a id="next" href="/second">Second page</a><video id="remoteA" autoplay muted playsinline></video><video id="remoteB" autoplay muted playsinline></video>
+<script>
+window.fixtureReady=true;window.callReady=false;window.callError=null;window.peers=[];window.stream=null;
+window.startCall=async()=>{try{
+ stream=await navigator.mediaDevices.getUserMedia({audio:true,video:{width:640,height:480}});
+ const a=new RTCPeerConnection({iceServers:[]}),b=new RTCPeerConnection({iceServers:[]});peers=[a,b];
+ const pendingA=[],pendingB=[];
+ a.onicecandidate=async e=>{if(e.candidate){if(b.remoteDescription)await b.addIceCandidate(e.candidate);else pendingB.push(e.candidate)}};
+ b.onicecandidate=async e=>{if(e.candidate){if(a.remoteDescription)await a.addIceCandidate(e.candidate);else pendingA.push(e.candidate)}};
+ const receive=(video)=>e=>{if(!video.srcObject)video.srcObject=new MediaStream();video.srcObject.addTrack(e.track);video.play().catch(()=>{})};
+ a.ontrack=receive(remoteA);b.ontrack=receive(remoteB);
+ for(const track of stream.getTracks()){a.addTrack(track,stream);b.addTrack(track,stream)}
+ await a.setLocalDescription(await a.createOffer());await b.setRemoteDescription(a.localDescription);
+ for(const c of pendingB)await b.addIceCandidate(c);pendingB.length=0;
+ await b.setLocalDescription(await b.createAnswer());await a.setRemoteDescription(b.localDescription);
+ for(const c of pendingA)await a.addIceCandidate(c);pendingA.length=0;
+ callReady=true;
+}catch(e){callError=e.name+': '+e.message}};
+window.callStats=async()=>{const data=[];for(const peer of peers){let frames=0,videoPackets=0,audioPackets=0,bytes=0;for(const s of (await peer.getStats()).values()){if(s.type==='inbound-rtp'){bytes+=s.bytesReceived||0;if(s.kind==='video'){frames+=s.framesDecoded||0;videoPackets+=s.packetsReceived||0}if(s.kind==='audio')audioPackets+=s.packetsReceived||0}}data.push({connection:peer.connectionState,ice:peer.iceConnectionState,frames,videoPackets,audioPackets,bytes})}return{peers:data,tracks:stream?.getTracks().map(t=>({kind:t.kind,state:t.readyState})),visible:document.visibilityState}};
+window.stopCall=()=>{stream?.getTracks().forEach(t=>t.stop());peers.forEach(p=>p.close());return true};
+</script>

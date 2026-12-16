@@ -1,0 +1,53 @@
+<section class="widget-rail" aria-label="Виджеты">
+  <article class="widget clock-widget" id="clock-widget" aria-label="Часы">
+    <div class="widget-eyebrow">local time <span aria-hidden="true">↗</span></div>
+    <div class="analog-clock" aria-hidden="true"><i class="clock-hour"></i><i class="clock-minute"></i><b></b></div>
+    <time id="clock-time">00:00</time><p id="clock-date"></p>
+  </article>
+  <article class="widget photo-widget" id="photo-widget" aria-label="Фотокарточка">
+    <img id="widget-photo" src="background-camp-pixel.png" alt="Пиксельный ночной лес">
+    <div class="photo-caption"><button id="photo-next" type="button" aria-label="Следующая фотография">↗</button></div>
+  </article>
+  <button hidden type="button" class="widget-edit" id="edit-widgets">Настроить виджеты <span aria-hidden="true">+</span></button>
+</section>
+
+<dialog id="widgets-dialog" class="dashboard-dialog" aria-labelledby="widgets-heading">
+  <div class="dialog-top"><span>personal space /</span><button type="button" id="close-widgets" aria-label="Закрыть настройки виджетов">×</button></div>
+  <h2 id="widgets-heading">Маленькие вещи. Твой настрой.</h2>
+  <p class="subcopy">Часы и любимые кадры — на твоей главной.</p>
+  <aside class="appearance" aria-label="Оформление главной"><label>Сцена <select id="scene"><option value="terminal">Терминал</option><option value="codeflow">Поток кода</option><option value="camp">У костра</option></select></label><label><input id="motion" type="checkbox"> Анимация</label><span class="scene-note">Выбор сохраняется на этом устройстве</span></aside><div class="widget-options">
+    <label class="option-switch"><span>Часы</span><input type="checkbox" id="widget-clock-enabled"></label>
+    <label>Вид часов<select id="widget-clock-style"><option value="digital">Цифровые</option><option value="analog">Со стрелками</option><option value="minimal">Минимализм</option></select></label>
+    <label>Шрифт часов<select id="widget-clock-font"><option value="code">Терминальный</option><option value="soft">Мягкий</option><option value="editorial">Книжный</option></select></label>
+    <label class="option-switch"><span>Фотокарточка</span><input type="checkbox" id="widget-photo-enabled"></label>
+    <label>Надпись Mayersttly<select id="title-style"><option value="cycle">Все вариации</option><option value="classic">Классическая</option><option value="terminal">Терминальная</option><option value="code">Как строка кода</option></select></label>
+  </div>
+  <div class="photo-library" id="photo-library" aria-label="Твои фотографии"></div>
+  <div class="photo-actions"><button type="button" id="add-photo" class="primary-small">Добавить фото или GIF</button><button type="button" id="reset-photos">Вернуть лес</button></div>
+  <input id="photo-file" type="file" accept="image/jpeg,image/png,image/webp,image/gif" multiple hidden>
+  <p class="subcopy">До трёх фото или GIF. GIF до 50 МБ и 1 мегапикселя. Сохраняются только в этом профиле.</p>
+  <section class="player-settings"><h3>Быстрые ссылки</h3><div id="quick-links-list"></div><form id="quick-link-form" class="quick-link-form"><label>Название<input id="quick-link-title" maxlength="40" placeholder="Моя соцсеть" required></label><label>Адрес<input id="quick-link-url" type="url" placeholder="https://…" maxlength="2048" required></label><button class="primary-small" type="submit">Добавить сайт</button></form><p id="quick-link-status" role="status" class="subcopy"></p><button id="quick-links-reset" type="button">Вернуть стандартные ссылки</button></section><section class="player-settings" aria-labelledby="player-settings-title"><button id="check-music-support" type="button">Проверить поддержку музыкальных сервисов</button><p id="music-support-status" class="subcopy" role="status"></p><h3 id="player-settings-title">Твой саундтрек</h3><label class="option-switch"><span>Музыкальный мини-плеер</span><input id="player-enabled" type="checkbox" checked></label><p class="subcopy">Управляет музыкой в открытых вкладках через Media Session и обычные аудио/видео. Доступность обложки и переключения треков зависит от сервиса.</p><div class="photo-actions"><button id="player-background-add" class="primary-small" type="button">Видео или GIF для плеера</button><button id="player-background-reset" type="button">Убрать фон</button></div><input id="player-background-file" type="file" accept="image/gif,video/webm,video/mp4" hidden><p id="player-background-status" class="subcopy" role="status">Локальный баннер: GIF до 50 МБ или видео до 24 МБ и 90 секунд. Видео без звука.</p></section><button type="button" class="welcome-reopen" id="open-welcome">Знакомство с Mayersttly ↗</button><p class="dashboard-status" id="widget-status" role="status"></p>
+</dialog>
+<dialog id="welcome-dialog" class="welcome-dialog" aria-labelledby="welcome-title">
+ <div class="welcome-shell">
+  <header class="welcome-top"><span class="welcome-brand"><img src="logo.svg" alt=""> Mayersttly<span class="brand-slash">/</span></span><button type="button" id="welcome-skip">Пропустить</button></header>
+  <div class="welcome-layout">
+   <div class="computer-cover" aria-hidden="true">
+    <div class="circuit circuit-one"></div><div class="circuit circuit-two"></div><div class="chip-label">GORO / PERSONAL SYSTEM</div>
+    <div class="monitor-case"><div class="monitor-screen"><div class="mini-toolbar"><i></i><i></i><i></i><span>mayersttly://you</span></div><div class="mini-screen-body"><img src="logo.svg" alt=""><strong>&gt; Mayersttly/</strong><small>your space. your pace.</small><div class="mini-search"></div><div class="mini-tiles"><i></i><i></i><i></i><i></i></div></div></div><span class="monitor-led"></span></div>
+    <div class="monitor-neck"></div><div class="monitor-foot"></div><div class="cover-caption">YOUR COMPUTER.<br>YOUR OWN LITTLE UNIVERSE.</div>
+   </div>
+   <section class="welcome-copy">
+    <div class="welcome-counter" id="welcome-counter">01 / 05</div>
+    <section class="welcome-step" data-step="0"><p class="eyebrow">hello, wanderer /</p><h2 id="welcome-title" tabindex="-1">Здесь начинается<br>твой интернет.</h2><p>Быстрый ритм, спокойный интерфейс и немного пиксельной магии. Добро пожаловать в Mayersttly.</p><div class="welcome-tags"><span>open source</span><span>made with character</span></div></section>
+    <section class="welcome-step" data-step="1" hidden><p class="eyebrow">less noise. more you /</p><h2 tabindex="-1">Скорость.<br>Личное пространство.</h2><div class="principle"><img src="ui/forward-accent-2.png" alt=""><div><h3>Создан с фокусом на скорость</h3><p>Отложенная загрузка фоновых вкладок и анимации, которые отдыхают вместе с экраном.</p></div></div><div class="principle"><img src="ui/shield-accent-2.png" alt=""><div><h3>Без собственной телеметрии</h3><p>Mayersttly не отправляет нам историю, поисковые запросы и статистику использования. У открываемых сайтов и поисковиков свои правила сбора данных.</p></div></div><div class="principle"><img src="ui/data-accent-2.png" alt="" id="open-source-glyph"><div><h3>Открытый исходный код</h3><p>Без аккаунта Mayersttly и обязательной регистрации.</p></div></div></section>
+    <section class="welcome-step" data-step="2" hidden><p class="eyebrow">set the atmosphere /</p><h2 tabindex="-1">Выбери свой фон.</h2><div class="scene-choices"><button type="button" data-welcome-scene="terminal"><span class="scene-thumb terminal-thumb">&gt; hello_world/</span><b>Терминал</b><small>Код, сетка, тишина</small></button><button type="button" data-welcome-scene="codeflow"><span class="scene-thumb terminal-thumb">while (curious) { explore(); }</span><b>Поток кода</b><small>Бесконечный код на тёмном экране</small></button><button type="button" data-welcome-scene="camp"><span class="scene-thumb camp-thumb"></span><b>У костра</b><small>Живой пиксельный мир</small></button></div><label class="option-switch"><span>Живые анимации</span><input id="welcome-motion" type="checkbox"></label></section>
+    <section class="welcome-step" data-step="3" hidden><p class="eyebrow">small things, big mood /</p><h2 tabindex="-1">Главная —<br>как любимый стол.</h2><p>Добавь часы и маленькую фотокарточку. Свои фотографии можно выбрать в настройках виджетов после знакомства.</p><label class="option-switch"><span>Виджет часов</span><input id="welcome-clock" type="checkbox"></label><label class="option-switch"><span>Фотокарточка</span><input id="welcome-photo" type="checkbox"></label><label class="welcome-clock-choice">Стиль часов<select id="welcome-clock-style"><option value="digital">Цифровые</option><option value="analog">Со стрелками</option><option value="minimal">Минимализм</option></select></label></section>
+    <section class="welcome-step" data-step="4" hidden><p class="eyebrow">ready when you are /</p><h2 tabindex="-1">Открывай.<br>Исследуй. Оставайся собой.</h2><div class="tour-player"><video id="feature-video" controls muted playsinline preload="none" poster="tour-poster.svg"><source src="feature-tour.webm" type="video/webm"></video><span>Короткий обзор интерфейса · без звука</span></div><div class="shortcut-strip"><span><kbd>Ctrl + L</kbd> Адрес</span><span><kbd>Ctrl + T</kbd> Вкладка</span><span><kbd>Ctrl + ,</kbd> Настройки</span></div></section>
+    <div class="welcome-navigation"><button id="welcome-back" type="button">← Назад</button><div class="welcome-dots" id="welcome-dots" aria-label="Шаги знакомства"></div><button id="welcome-next" class="primary-small" type="button">Продолжить ↗</button></div>
+    <p id="welcome-status" class="dashboard-status" role="status"></p>
+   </section>
+  </div>
+  <footer class="welcome-footer"><span>your space. your pace.</span><span id="maker-line" lang="en">made by goro</span><span>01 — personal edition</span></footer>
+ </div>
+</dialog>

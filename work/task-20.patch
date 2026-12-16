@@ -1,0 +1,465 @@
+diff --git a/examples/cefsimple/src/shared/diagnostics.rs b/examples/cefsimple/src/shared/diagnostics.rs
+index b4526ab..1df4cee 100644
+--- a/examples/cefsimple/src/shared/diagnostics.rs
++++ b/examples/cefsimple/src/shared/diagnostics.rs
+@@ -118,6 +118,7 @@ counters!(
+     resource_profile_change_count,
+     resource_profile_saved_count,
+     resource_profile_load_failed_count,
++    sleeping_tabs_indicator_refresh_count,
+     resource_panel_opened_count,
+     resource_panel_refresh_count,
+     resource_panel_manual_release_count,
+diff --git a/examples/cefsimple/src/shared/resource_panel.rs b/examples/cefsimple/src/shared/resource_panel.rs
+index 7b35035..428f6cc 100644
+--- a/examples/cefsimple/src/shared/resource_panel.rs
++++ b/examples/cefsimple/src/shared/resource_panel.rs
+@@ -468,7 +468,12 @@ pub(super) fn refresh(s: &State) {
+                     t.lifecycle,
+                     sample.and_then(|m| m.per_tab_estimate.get(&t.id).copied()),
+                 );
+-                (t.id, name, mem, label, enabled)
++                let indicator = tabs::indicator(&d, t);
++                let tip = indicator.tip(&name);
++                let mem = if t.lifecycle == Discarded {
++                    indicator.panel_age()
++                } else { mem };
++                (t.id, name, mem, label, enabled, tip)
+             })
+             .collect::<Vec<_>>();
+         if p.draft.is_some() {
+@@ -576,7 +581,7 @@ pub(super) fn refresh(s: &State) {
+     dock.height.set(44 + 7 * 36 + 42 * items.len() as i32);
+     for (i, row) in dock.rows.iter().enumerate() {
+         row.bar.set_visible((i < items.len()).into());
+-        let Some((id, name, mem, label, enabled)) = items.get(i) else {
++        let Some((id, name, mem, label, enabled, tip)) = items.get(i) else {
+             continue;
+         };
+         row.id.set(*id);
+@@ -584,7 +589,9 @@ pub(super) fn refresh(s: &State) {
+         row.title.set_text_color(ButtonState::DISABLED, fg);
+         text(&row.title, name);
+         row.title
+-            .set_tooltip_text(Some(&CefString::from(name.as_str())));
++            .set_tooltip_text(Some(&CefString::from(tip.as_str())));
++        row.action.set_tooltip_text(Some(&CefString::from(tip.as_str())));
++        row.memory.set_tooltip_text(Some(&CefString::from(tip.as_str())));
+         design::button(&row.memory, &prefs, false);
+         text(&row.memory, mem);
+         design::button(&row.action, &prefs, *enabled);
+diff --git a/examples/cefsimple/src/shared/shell.rs b/examples/cefsimple/src/shared/shell.rs
+index cc02b74..9c6cd91 100644
+--- a/examples/cefsimple/src/shared/shell.rs
++++ b/examples/cefsimple/src/shared/shell.rs
+@@ -31,6 +31,8 @@ mod library;
+ mod resource_panel_data;
+ #[path="resource_panel.rs"]
+ mod resource_panel;
++#[path="sleeping_tabs.rs"]
++mod sleeping_tabs;
+ #[path="game_control.rs"]
+ mod game_control;
+ #[path="game_mode.rs"]
+@@ -77,6 +79,8 @@ struct Tab {
+     view: Option<BrowserView>,
+     lifecycle: TabLifecycle,
+     last_active: Instant,
++    discarded_at: Option<Instant>,
++    indicator: Option<sleeping_tabs::Indicator>,
+     last_navigation: Option<Instant>,
+     generation: u64,
+     close_reason: Option<CloseReason>,
+@@ -403,7 +407,7 @@ fn invalidate(s: &State, change: impl FnOnce(&mut UiDirty)) {
+     schedule_ui(s);
+ }
+ fn flush_ui(s: &State) {
+-    let batch = {
++    let mut batch = {
+         let mut d = s.borrow_mut();
+         if !d.ui.can_flush(d.closing,d.window.is_some()) {
+             return;
+@@ -413,6 +417,9 @@ fn flush_ui(s: &State) {
+     };
+     if batch.theme {
+         refresh_theme(s);
++        for t in &s.borrow().tabs {
++            if t.lifecycle == TabLifecycle::Discarded { batch.mark_tab_changed(t.id); }
++        }
+     }
+     if batch.active_tab {
+         refresh_active(s, &batch.changed_tabs);
+@@ -593,17 +600,23 @@ fn refresh_active(s: &State, ids: &[u64]) {
+     refresh_notice(s);
+ }
+ fn refresh_tab(s: &State, id: u64, restyle:bool) {
+-    let (button, close, title, pinned, sleeping, active, window, private, p, cache) = {
+-        let d = s.borrow();
+-        let Some(t) = d.tabs.iter().find(|t| t.id == id) else {
++    let (button, close, title, pinned, indicator, active, window, private, p, cache) = {
++        let mut d = s.borrow_mut();
++        let Some(index) = d.tabs.iter().position(|t| t.id == id) else {
+             return;
+         };
++        let indicator = tabs::indicator(&d, &d.tabs[index]);
++        if d.tabs[index].indicator.as_ref() != Some(&indicator) {
++            diagnostics::hit::sleeping_tabs_indicator_refresh_count();
++            d.tabs[index].indicator = Some(indicator.clone());
++        }
++        let t = &d.tabs[index];
+         (
+             t.button.clone(),
+             t.close.clone(),
+             t.data.title.clone(),
+             t.data.pinned,
+-            t.view.is_none() && t.data.url != design::SETTINGS_URL,
++            indicator,
+             id == d.active,
+             d.window.clone(),
+             d.private,
+@@ -641,7 +654,14 @@ fn refresh_tab(s: &State, id: u64, restyle:bool) {
+         )
+         .as_str(),
+     )));
+-    button.set_tooltip_text(Some(&CefString::from(title.as_str())));
++    let tip = CefString::from(indicator.tip(&title).as_str());
++    button.set_tooltip_text(Some(&tip));
++    if indicator.state == TabLifecycle::Discarded {
++        let muted = if p.light { 0xff64616d } else { 0xffaaa9b5 };
++        for state in [ButtonState::NORMAL, ButtonState::HOVERED, ButtonState::PRESSED] {
++            button.set_text_color(state, muted);
++        }
++    }
+     let label = CefString::from(format!("Закрыть вкладку {}", title).as_str());
+     close.set_accessible_name(Some(&label));
+     close.set_tooltip_text(Some(&label));
+@@ -649,13 +669,7 @@ fn refresh_tab(s: &State, id: u64, restyle:bool) {
+         &button,
+         &format!(
+             "{}{}",
+-            if active {
+-                "● "
+-            } else if sleeping {
+-                "○ "
+-            } else {
+-                ""
+-            },
++            indicator.prefix(active),
+             name
+         ),
+     );
+@@ -999,6 +1013,8 @@ fn create_tab_controls(s: &State, data: SavedTab) -> Option<u64> {
+             view: None,
+             lifecycle: TabLifecycle::Dormant,
+             last_active: Instant::now(),
++            discarded_at: None,
++            indicator: None,
+             last_navigation: None,
+             generation: 1,
+             close_reason: None,
+@@ -1193,6 +1209,7 @@ fn finish_discard(s: &State, id: u64) {
+             return;
+         };
+         debug_assert!(tab.view.is_none());
++        tab.discarded_at = Some(Instant::now());
+         d.media.clear_media_for_tab(id);
+         d.site.browsers.retain(|_, v| *v != id);
+         d.site.notices.remove(&id);
+@@ -1733,6 +1750,7 @@ fn apply_sample(s: &State, mut sample: super::resource_monitor::ResourceSample)
+         auto_discard::execute_actions(&actions, |id| request_discard(s, id, false))
+     };
+     s.borrow_mut().auto_discard_report = report;
++    tabs::update_indicators(s);
+     resource_panel::sampled(s);
+ }
+ wrap_window_delegate! {struct MainWindow{state:State,initial:Vec<SavedTab>,selected:usize}
+diff --git a/examples/cefsimple/src/shared/sleeping_tabs.rs b/examples/cefsimple/src/shared/sleeping_tabs.rs
+new file mode 100644
+index 0000000..87c2aa7
+--- /dev/null
++++ b/examples/cefsimple/src/shared/sleeping_tabs.rs
+@@ -0,0 +1,248 @@
++use super::{
++    TabLifecycle,
++    discard_guard::{ProtectionLevel, ProtectionReason, Protections},
++};
++use std::time::Instant;
++
++pub(super) fn reason(r: ProtectionReason) -> &'static str {
++    use ProtectionReason::*;
++    match r {
++        PostNavigation => "страница открыта запросом POST",
++        BackForwardHistory => "история переходов",
++        SpaState => "состояние веб-приложения",
++        DeepScroll => "глубокая прокрутка",
++        MediaSession => "воспроизведение медиа",
++        MediaPending => "ожидание ответа медиаплеера",
++        ActiveDownload => "активная загрузка",
++        WebRtcAudio => "активный звонок (микрофон)",
++        WebRtcVideo => "активный видеозвонок (камера)",
++        ScreenShare => "демонстрация экрана",
++        UnsavedForms => "заполненная форма",
++        FocusInEditable => "курсор в поле ввода",
++    }
++}
++fn lifecycle(l: TabLifecycle) -> &'static str {
++    use TabLifecycle::*;
++    match l {
++        Active => "Активна",
++        Background => "Загружена",
++        Discarded => "Выгружена",
++        Dormant => "Ещё не открыта",
++        Discarding => "Выгружается",
++        Closing => "Закрывается",
++        Detached => "Отсоединена",
++        NativeSettings => "Настройки",
++    }
++}
++fn form(n: u64, words: [&'static str; 3]) -> &'static str {
++    words[if (11..=14).contains(&(n % 100)) {
++        2
++    } else {
++        match n % 10 {
++            1 => 0,
++            2..=4 => 1,
++            _ => 2,
++        }
++    }]
++}
++fn age(minutes: u64) -> String {
++    if minutes == 0 {
++        return "только что".into();
++    }
++    let (n, words) = if minutes < 60 {
++        (minutes, ["минуту", "минуты", "минут"])
++    } else {
++        (minutes / 60, ["час", "часа", "часов"])
++    };
++    format!("{n} {} назад", form(n, words))
++}
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub(super) struct Indicator {
++    pub state: TabLifecycle,
++    pub pinned: bool,
++    pub minutes: u64,
++    pub protections: Protections,
++}
++impl Indicator {
++    pub fn elapsed(since: Instant, now: Instant) -> u64 {
++        now.saturating_duration_since(since).as_secs() / 60
++    }
++    pub fn prefix(&self, active: bool) -> &'static str {
++        if active {
++            "● "
++        } else {
++            match self.state {
++                TabLifecycle::Discarded => "◌ ",
++                TabLifecycle::Dormant => "○ ",
++                _ if self.pinned => "◆ ",
++                _ => "",
++            }
++        }
++    }
++    pub fn panel_age(&self) -> String {
++        age(self.minutes)
++    }
++    pub fn summary(&self) -> String {
++        if self.state == TabLifecycle::Discarded {
++            format!("Выгружена {}", self.panel_age())
++        } else {
++            lifecycle(self.state).into()
++        }
++    }
++    pub fn tip(&self, title: &str) -> String {
++        let mut lines = vec![title.to_owned()];
++        if self.pinned {
++            lines.push("Закреплена".into());
++        }
++        if self.state == TabLifecycle::Discarded {
++            lines.push(format!(
++                "Вкладка выгружена {}. Будет восстановлена при открытии.",
++                age(self.minutes)
++            ));
++        } else {
++            lines.push(self.summary());
++            for level in [ProtectionLevel::Blocking, ProtectionLevel::Strong] {
++                let reasons = self
++                    .protections
++                    .iter()
++                    .filter(|(_, l)| *l == level)
++                    .map(|(r, _)| reason(*r))
++                    .collect::<Vec<_>>();
++                if !reasons.is_empty() {
++                    let text = reasons.join(", ");
++                    lines.push(if level == ProtectionLevel::Blocking {
++                        format!("Защищена: {text}. Не будет выгружена автоматически.")
++                    } else {
++                        format!("Защищена: {text}. Автовыгрузка запрещена.")
++                    });
++                }
++            }
++        }
++        lines.join("\n")
++    }
++}
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use ProtectionReason::*;
++    use TabLifecycle::*;
++    fn item(state: TabLifecycle) -> Indicator {
++        Indicator {
++            state,
++            pinned: false,
++            minutes: 5,
++            protections: vec![],
++        }
++    }
++    #[test]
++    fn all_reasons() {
++        for r in [
++            PostNavigation,
++            BackForwardHistory,
++            SpaState,
++            DeepScroll,
++            MediaSession,
++            MediaPending,
++            ActiveDownload,
++            WebRtcAudio,
++            WebRtcVideo,
++            ScreenShare,
++            UnsavedForms,
++            FocusInEditable,
++        ] {
++            assert!(!reason(r).is_empty());
++        }
++    }
++    #[test]
++    fn states() {
++        for l in [
++            Active,
++            Background,
++            Discarded,
++            Dormant,
++            Discarding,
++            Closing,
++            Detached,
++            NativeSettings,
++        ] {
++            assert!(!lifecycle(l).is_empty())
++        }
++    }
++    #[test]
++    fn minutes() {
++        for (n, s) in [
++            (0, "только что"),
++            (1, "1 минуту назад"),
++            (2, "2 минуты назад"),
++            (5, "5 минут назад"),
++            (11, "11 минут назад"),
++            (14, "14 минут назад"),
++            (21, "21 минуту назад"),
++            (24, "24 минуты назад"),
++            (25, "25 минут назад"),
++        ] {
++            assert_eq!(age(n), s)
++        }
++    }
++    #[test]
++    fn hours() {
++        for (n, s) in [
++            (60, "1 час назад"),
++            (120, "2 часа назад"),
++            (300, "5 часов назад"),
++            (660, "11 часов назад"),
++            (1260, "21 час назад"),
++        ] {
++            assert_eq!(age(n), s)
++        }
++    }
++    #[test]
++    fn elapsed() {
++        let t = Instant::now();
++        for s in [0, 59, 60, 300, 7200] {
++            assert_eq!(
++                Indicator::elapsed(t, t + std::time::Duration::from_secs(s)),
++                s / 60
++            )
++        }
++    }
++    #[test]
++    fn discarded() {
++        let t = item(Discarded).tip("X");
++        assert!(t.contains("5 минут назад") && t.contains("Будет восстановлена"))
++    }
++    #[test]
++    fn panel() {
++        assert_eq!(item(Discarded).panel_age(), "5 минут назад");
++        assert_eq!(item(Discarded).summary(), "Выгружена 5 минут назад")
++    }
++    #[test]
++    fn blocking() {
++        let mut i = item(Background);
++        i.protections.push((ScreenShare, ScreenShare.level()));
++        assert!(i.tip("X").contains("демонстрация экрана"))
++    }
++    #[test]
++    fn strong() {
++        let mut i = item(Background);
++        i.protections.push((UnsavedForms, UnsavedForms.level()));
++        let t = i.tip("X");
++        assert!(t.contains("заполненная форма") && t.contains("Автовыгрузка запрещена"))
++    }
++    #[test]
++    fn info_only() {
++        let mut i = item(Background);
++        i.protections.push((MediaPending, MediaPending.level()));
++        assert_eq!(i.tip("X"), "X\nЗагружена");
++        assert_eq!(item(Active).tip("X"), "X\nАктивна")
++    }
++    #[test]
++    fn markers() {
++        assert_eq!(item(Active).prefix(true), "● ");
++        assert_eq!(item(Background).prefix(false), "");
++        assert_ne!(item(Discarded).prefix(false), item(Dormant).prefix(false));
++        let mut i = item(Background);
++        i.pinned = true;
++        assert_eq!(i.prefix(false), "◆ ")
++    }
++}
+diff --git a/examples/cefsimple/src/shared/tabs.rs b/examples/cefsimple/src/shared/tabs.rs
+index 027428f..6b8f937 100644
+--- a/examples/cefsimple/src/shared/tabs.rs
++++ b/examples/cefsimple/src/shared/tabs.rs
+@@ -1,5 +1,31 @@
+ //! Native tab order, pinning and mouse drag. No page bridge.
+ use super::*;
++pub(super) fn indicator(d: &Shell, t: &Tab) -> sleeping_tabs::Indicator {
++    use sleeping_tabs::Indicator;
++    let (minutes, protections) = match t.lifecycle {
++        TabLifecycle::Discarded => (
++            Indicator::elapsed(t.discarded_at.unwrap_or(t.last_active), Instant::now()),
++            Vec::new(),
++        ),
++        TabLifecycle::Active | TabLifecycle::Background => (0, protection::protections_for(d, t)),
++        _ => (0, Vec::new()),
++    };
++    Indicator { state: t.lifecycle, pinned: t.data.pinned, minutes, protections }
++}
++
++// Reuse the sampler cadence for elapsed time and asynchronous protection changes.
++pub(super) fn update_indicators(s: &State) {
++    let ids = {
++        let d = s.borrow();
++        d.tabs.iter().filter(|t| t.indicator.as_ref() != Some(&indicator(&d, t)))
++            .map(|t| t.id).collect::<Vec<_>>()
++    };
++    if !ids.is_empty() {
++        invalidate(s, |u| {
++            for id in ids { u.mark_tab_changed(id); }
++        });
++    }
++}
+ pub(super) fn normalize(s: &State) {
+     let (bar, items, plus) = {
+         let mut d = s.borrow_mut();

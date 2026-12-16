@@ -1,0 +1,621 @@
+diff --git a/examples/cefsimple/src/shared/command_palette.rs b/examples/cefsimple/src/shared/command_palette.rs
+new file mode 100644
+index 0000000..840e069
+--- /dev/null
++++ b/examples/cefsimple/src/shared/command_palette.rs
+@@ -0,0 +1,287 @@
++use super::palette_model::{Command, Model, Step};
++use super::*;
++const ROWS: usize = 10;
++type Ui = Shared<RefCell<Palette>>;
++type Link = Weak<RefCell<Palette>>;
++struct Palette {
++    model: Model,
++    prefs: design::Preferences,
++    rows: Vec<LabelButton>,
++    footer: Option<LabelButton>,
++    field: Option<Textfield>,
++    game: bool,
++    pending: Option<Command>,
++    closing: bool,
++}
++fn draw(ui: &Ui) {
++    let (rows, footer, prefs, game, first, selection, total, items) = {
++        let p = ui.borrow();
++        let m = &p.model;
++        let range = m.visible(ROWS);
++        let items = range
++            .clone()
++            .map(|pos| m.entries[m.hits[pos]].clone())
++            .collect::<Vec<_>>();
++        (
++            p.rows.clone(),
++            p.footer.clone(),
++            p.prefs.clone(),
++            p.game,
++            range.start,
++            m.selected,
++            m.hits.len(),
++            items,
++        )
++    };
++    for (i, b) in rows.iter().enumerate() {
++        let Some(item) = items.get(i) else {
++            b.set_visible(0);
++            continue;
++        };
++        let disabled = game && matches!(item.cmd, Command::Profile(_));
++        let active = first + i == selection;
++        let label = format!(
++            "{}  {}{}",
++            if active { "▸" } else { "  " },
++            item.label,
++            if disabled {
++                "  ·  выключите игровой режим"
++            } else {
++                ""
++            }
++        );
++        b.set_text(Some(&CefString::from(label.as_str())));
++        b.set_enabled((!disabled).into());
++        design::button(b, &prefs, active);
++        b.set_visible(1);
++    }
++    if let Some(b) = footer {
++        let text = if total == 0 {
++            "Ничего не найдено".into()
++        } else {
++            format!(
++                "{}–{} из {}     ↑ ↓  Выбор      Enter  Выполнить      Esc  Закрыть",
++                first + 1,
++                first + items.len(),
++                total
++            )
++        };
++        b.set_text(Some(&CefString::from(text.as_str())));
++        if let Some(w) = b.window() {
++            w.layout();
++        }
++    }
++}
++fn handle(ui: &Ui, w: &Window, key: i32) {
++    let step = {
++        let mut p = ui.borrow_mut();
++        if p.closing {
++            return;
++        }
++        let step = p.model.key(key);
++        match step {
++            Step::Run(Command::Profile(_)) if p.game => return,
++            Step::Run(c) => {
++                p.pending = Some(c);
++                p.closing = true;
++            }
++            Step::Cancel => p.closing = true,
++            Step::Stay => {}
++        }
++        step
++    };
++    if step == Step::Stay {
++        draw(ui)
++    } else {
++        w.close()
++    }
++}
++wrap_textfield_delegate! {struct Search{ui:Link}impl ViewDelegate{
++ fn preferred_size(&self,_v:Option<&mut View>)->Size{Size{width:460,height:38}}
++}impl TextfieldDelegate{
++ fn on_key_event(&self,field:Option<&mut Textfield>,event:Option<&KeyEvent>)->i32{
++ let (Some(ui),Some(field),Some(e))=(self.ui.upgrade(),field,event) else{return 0};
++ if e.type_!=KeyEventType::RAWKEYDOWN||e.modifiers&(2|4|8|128)!=0||!matches!(e.windows_key_code,13|27|38|40){return 0}
++ let Some(w)=field.window()else{return 0};
++ handle(&ui,&w,e.windows_key_code);
++ 1
++ }
++ fn on_after_user_action(&self,field:Option<&mut Textfield>){
++ let (Some(ui),Some(field))=(self.ui.upgrade(),field)else{return};
++ let q=CefString::from(&field.text()).to_string();
++ let changed=ui.borrow_mut().model.filter(&q);
++ if changed{diagnostics::hit::command_palette_filter_count();draw(&ui);}
++ }
++}}
++wrap_button_delegate! {struct Row{ui:Link,index:usize}
++impl ViewDelegate{fn preferred_size(&self,_v:Option<&mut View>)->Size{Size{width:if self.index==ROWS||self.index==ROWS+1{32}else{400},height:30}}}
++impl ButtonDelegate{fn on_button_pressed(&self,_b:Option<&mut Button>){
++ let Some(ui)=self.ui.upgrade()else{return};
++ let field={
++ let mut p=ui.borrow_mut();
++ let range=p.model.visible(ROWS);
++ if self.index<ROWS{
++ let pos=range.start+self.index;if !range.contains(&pos){return}
++ p.model.selected=pos;
++ }else if self.index==ROWS{p.model.selected=range.start.saturating_sub(ROWS)}
++ else if range.end<p.model.hits.len(){p.model.selected=range.end}
++ p.field.clone()
++ };
++ draw(&ui);
++ if let Some(f)=field{f.request_focus();}
++}}}
++fn row(ui: &Ui, i: usize) -> LabelButton {
++    let mut delegate = Row::new(Shared::downgrade(ui), i);
++    let b = label_button_create(Some(&mut delegate), None).unwrap();
++    b.set_focusable(0);
++    b
++}
++fn perform(s: &State, cmd: Command) {
++    {
++        let d = s.borrow();
++        if d.window.is_none()
++            || d.closing
++            || matches!(cmd, Command::Profile(_)) && d.game_mode.enabled
++        {
++            return;
++        }
++    }
++    match cmd {
++        Command::Exit => {
++            let w = s.borrow().window.clone();
++            if let Some(w) = w {
++                w.close();
++            }
++        }
++        Command::Action(7100) => {
++            if s.borrow().resource_panel.is_none() {
++                action(s, 7100)
++            }
++        }
++        Command::Action(7110 | 7102) | Command::Profile(_) => {
++            // 7102 applies an open draft. Start with the dashboard so it cannot
++            // accidentally commit a different profile instead of releasing memory.
++            if s.borrow().resource_panel.is_some() {
++                action(s, 7101)
++            }
++            action(s, 7100);
++            if s.borrow().resource_panel.is_none() {
++                return;
++            }
++            match cmd {
++                Command::Profile(id) => {
++                    action(s, 7103);
++                    action(s, id);
++                    action(s, 7102);
++                }
++                Command::Action(id) => action(s, id),
++                _ => unreachable!(),
++            }
++        }
++        Command::Action(id) => action(s, id),
++    }
++    diagnostics::hit::command_palette_command_executed_count();
++}
++wrap_task! {struct Run{state:Weak<RefCell<Shell>>,cmd:Command}impl Task{fn execute(&self){
++ if let Some(s)=self.state.upgrade(){perform(&s,self.cmd);}
++}}}
++wrap_window_delegate! {struct Dialog{state:State,ui:Ui}
++impl ViewDelegate{fn preferred_size(&self,_v:Option<&mut View>)->Size{Size{width:530,height:448}}}
++impl PanelDelegate{}
++impl WindowDelegate{
++ fn parent_window(&self,_w:Option<&mut Window>,menu:Option<&mut i32>,activate:Option<&mut i32>)->Option<Window>{
++ if let Some(v)=menu{*v=0}if let Some(v)=activate{*v=1}self.state.borrow().window.clone()
++ }
++ fn is_window_modal_dialog(&self,_w:Option<&mut Window>)->i32{1}
++ fn can_close(&self,_w:Option<&mut Window>)->i32{1}
++ fn can_resize(&self,_w:Option<&mut Window>)->i32{0}
++ fn can_maximize(&self,_w:Option<&mut Window>)->i32{0}
++ fn can_minimize(&self,_w:Option<&mut Window>)->i32{0}
++ fn window_runtime_style(&self)->RuntimeStyle{RuntimeStyle::ALLOY}
++ fn on_window_created(&self,window:Option<&mut Window>){
++ let Some(w)=window else{return};
++ self.state.borrow_mut().palette=Some(w.clone());
++ let prefs=self.ui.borrow().prefs.clone();
++ let (bg,_,_,_)=design::colors(&prefs);
++ design::window_icon(w);
++ design::window_frame(w,&prefs);
++ w.set_title(Some(&CefString::from("Палитра команд")));
++ w.set_background_color(bg);
++ let mut layout=box_settings(false);
++ layout.inside_border_insets=Insets{top:10,left:12,right:12,bottom:10};
++ w.set_to_box_layout(Some(&layout));
++ let mut delegate=Search::new(Shared::downgrade(&self.ui));
++ let field=textfield_create(Some(&mut delegate)).unwrap();
++ field.set_placeholder_text(Some(&CefString::from("Поиск команд…")));
++ field.set_accessible_name(Some(&CefString::from("Поиск команд")));
++ w.add_child_view(Some(&mut View::from(&field)));
++ self.ui.borrow_mut().field=Some(field.clone());
++ for i in 0..ROWS{
++ let b=row(&self.ui,i);
++ b.set_horizontal_alignment(HorizontalAlignment::LEFT);
++ w.add_child_view(Some(&mut View::from(&b)));
++ self.ui.borrow_mut().rows.push(b);
++ }
++ let bar=make_bar(42);
++ bar.set_background_color(bg);
++ for (i,title) in [(ROWS,"‹"),(ROWS+2,""),(ROWS+1,"›")]{
++ let b=row(&self.ui,i);
++ design::button(&b,&prefs,false);
++ b.set_text(Some(&CefString::from(title)));
++ bar.add_child_view(Some(&mut View::from(&b)));
++ if title.is_empty(){
++ b.set_enabled(0);
++ if let Some(l)=bar.get_layout().and_then(|l|l.as_box_layout()){l.set_flex_for_view(Some(&mut View::from(&b)),1);}
++ self.ui.borrow_mut().footer=Some(b);
++ }else{
++ b.set_maximum_size(Some(&Size{width:32,height:30}));
++ b.set_accessible_name(Some(&CefString::from(if i==ROWS{"Предыдущая страница"}else{"Следующая страница"})));
++ }
++ }
++ w.add_child_view(Some(&mut View::from(&bar)));
++ for key in [27,13,38,40]{w.set_accelerator(key,key,0,0,0,1);}
++ draw(&self.ui);
++ w.center_window(Some(&Size{width:530,height:448}));
++ w.show();
++ field.request_focus();
++ diagnostics::hit::command_palette_opened_count();
++ }
++ fn on_accelerator(&self,w:Option<&mut Window>,key:i32)->i32{
++ let Some(w)=w else{return 0};handle(&self.ui,w,key);1
++ }
++ fn on_window_destroyed(&self,_w:Option<&mut Window>){
++ self.state.borrow_mut().palette=None;
++ let cmd=self.ui.borrow_mut().pending.take();
++ if let Some(cmd)=cmd{
++ let mut task=Run::new(Shared::downgrade(&self.state),cmd);
++ post_task(ThreadId::UI,Some(&mut task));
++ }
++ }
++}}
++pub(super) fn open(s: &State) {
++    let existing = s.borrow().palette.clone();
++    if let Some(w) = existing {
++        w.activate();
++        return;
++    }
++    let ui = {
++        let d = s.borrow();
++        if d.closing || d.window.is_none() {
++            return;
++        }
++        let game = d.game_mode.enabled;
++        let pinned = d.tabs.iter().any(|t| t.id == d.active && t.data.pinned);
++        Shared::new(RefCell::new(Palette {
++            model: Model::new(game, pinned),
++            prefs: d.appearance.clone(),
++            rows: vec![],
++            footer: None,
++            field: None,
++            game,
++            pending: None,
++            closing: false,
++        }))
++    };
++    let mut dlg = Dialog::new(s.clone(), ui);
++    window_create_top_level(Some(&mut dlg));
++}
+diff --git a/examples/cefsimple/src/shared/design.rs b/examples/cefsimple/src/shared/design.rs
+index 228b439..0386528 100644
+--- a/examples/cefsimple/src/shared/design.rs
++++ b/examples/cefsimple/src/shared/design.rs
+@@ -232,7 +232,7 @@ fn menu_will_show(&self,_m:Option<&mut MenuModel>){self.state.borrow().menu_open
+ fn menu_closed(&self,_m:Option<&mut MenuModel>){self.state.borrow().menu_open.set(false);}
+ fn execute_command(&self,_model:Option<&mut MenuModel>,id:i32,_flags:EventFlags){action(&self.state,id);}
+ }}
+-pub(super) fn menu(s:&State){let(w,anchor,prefs)={let d=s.borrow();(d.window.clone(),d.controls.iter().find(|b|b.id()==37).cloned(),d.appearance.clone())};let(Some(w),Some(anchor))=(w,anchor)else{return};let mut delegate=BrowserMenu::new(s.clone());let Some(mut model)=menu_model_create(Some(&mut delegate))else{return};for(c,t)in [(80,"Закрепить / открепить вкладку	Ctrl+Shift+P"),(81,"Вкладку влево	Ctrl+Shift+←"),(82,"Вкладку вправо	Ctrl+Shift+→"),(7100,"Ресурсы"),(66,"Пароли и импорт"),(70,"Сохранить пароль из формы\tCtrl+Shift+S"),(71,"Заполнить пароль\tCtrl+Shift+F"),(53,"Приватное окно\tCtrl+Shift+N"),(54,"Данные этого сайта\tCtrl+Shift+I"),(6,"Новая вкладка\tCtrl+T"),(27,"Настройки\tCtrl+,"),(20,"История\tCtrl+H"),(21,"Закладки"),(22,"Загрузки\tCtrl+J"),(12,"Полный экран\tF11")]{model.add_item(c,Some(&CefString::from(t)));model.set_color(c,MenuColorType::TEXT,colors(&prefs).1);model.set_color(c,MenuColorType::BACKGROUND,colors(&prefs).0);model.set_color(c,MenuColorType::TEXT_HOVERED,colors(&prefs).3);model.set_color(c,MenuColorType::BACKGROUND_HOVERED,colors(&prefs).2);model.set_font_list(c,Some(&CefString::from("Segoe UI Variable, Segoe UI, 13px")));}for c in [70,71]{model.set_enabled(c,(!s.borrow().private).into());}model.set_enabled(6,(s.borrow().tabs.len()<32).into());model.set_enabled(27,(s.borrow().tabs.len()<32||s.borrow().tabs.iter().any(|t|t.data.url==SETTINGS_URL)).into());let rect=anchor.bounds();let mut x=rect.x;let mut y=rect.y;let mut parent=anchor.parent_view();while let Some(p)=parent{let next=p.parent_view();if next.is_none(){break}let r=p.bounds();x+=r.x;y+=r.y;parent=next;}let client=w.client_area_bounds_in_screen();let point=Point{x:client.x+x+rect.width,y:client.y+y+rect.height};w.show_menu(Some(&mut model),Some(&point),MenuAnchorPosition::TOPRIGHT);}
++pub(super) fn menu(s:&State){let(w,anchor,prefs)={let d=s.borrow();(d.window.clone(),d.controls.iter().find(|b|b.id()==37).cloned(),d.appearance.clone())};let(Some(w),Some(anchor))=(w,anchor)else{return};let mut delegate=BrowserMenu::new(s.clone());let Some(mut model)=menu_model_create(Some(&mut delegate))else{return};for(c,t)in [(80,"Закрепить / открепить вкладку	Ctrl+Shift+D"),(81,"Вкладку влево	Ctrl+Shift+←"),(82,"Вкладку вправо	Ctrl+Shift+→"),(7100,"Ресурсы"),(66,"Пароли и импорт"),(70,"Сохранить пароль из формы\tCtrl+Shift+S"),(71,"Заполнить пароль\tCtrl+Shift+F"),(53,"Приватное окно\tCtrl+Shift+N"),(54,"Данные этого сайта\tCtrl+Shift+I"),(6,"Новая вкладка\tCtrl+T"),(27,"Настройки\tCtrl+,"),(20,"История\tCtrl+H"),(21,"Закладки"),(22,"Загрузки\tCtrl+J"),(12,"Полный экран\tF11")]{model.add_item(c,Some(&CefString::from(t)));model.set_color(c,MenuColorType::TEXT,colors(&prefs).1);model.set_color(c,MenuColorType::BACKGROUND,colors(&prefs).0);model.set_color(c,MenuColorType::TEXT_HOVERED,colors(&prefs).3);model.set_color(c,MenuColorType::BACKGROUND_HOVERED,colors(&prefs).2);model.set_font_list(c,Some(&CefString::from("Segoe UI Variable, Segoe UI, 13px")));}for c in [70,71]{model.set_enabled(c,(!s.borrow().private).into());}model.set_enabled(6,(s.borrow().tabs.len()<32).into());model.set_enabled(27,(s.borrow().tabs.len()<32||s.borrow().tabs.iter().any(|t|t.data.url==SETTINGS_URL)).into());let rect=anchor.bounds();let mut x=rect.x;let mut y=rect.y;let mut parent=anchor.parent_view();while let Some(p)=parent{let next=p.parent_view();if next.is_none(){break}let r=p.bounds();x+=r.x;y+=r.y;parent=next;}let client=w.client_area_bounds_in_screen();let point=Point{x:client.x+x+rect.width,y:client.y+y+rect.height};w.show_menu(Some(&mut model),Some(&point),MenuAnchorPosition::TOPRIGHT);}
+ pub(super) fn window_icon(w:&Window){
+     let Some(mut image)=image_create()else{return};
+     let assets=std::env::current_exe().unwrap().parent().unwrap().join("assets");
+diff --git a/examples/cefsimple/src/shared/diagnostics.rs b/examples/cefsimple/src/shared/diagnostics.rs
+index 1df4cee..e2841f1 100644
+--- a/examples/cefsimple/src/shared/diagnostics.rs
++++ b/examples/cefsimple/src/shared/diagnostics.rs
+@@ -118,6 +118,9 @@ counters!(
+     resource_profile_change_count,
+     resource_profile_saved_count,
+     resource_profile_load_failed_count,
++    command_palette_opened_count,
++    command_palette_command_executed_count,
++    command_palette_filter_count,
+     sleeping_tabs_indicator_refresh_count,
+     resource_panel_opened_count,
+     resource_panel_refresh_count,
+diff --git a/examples/cefsimple/src/shared/palette_model.rs b/examples/cefsimple/src/shared/palette_model.rs
+new file mode 100644
+index 0000000..5100d46
+--- /dev/null
++++ b/examples/cefsimple/src/shared/palette_model.rs
+@@ -0,0 +1,235 @@
++//! Pure palette model. OPEN is a window accelerator, never a shell action.
++pub(super) const OPEN: i32 = 9100;
++pub(super) const PIN: i32 = 80;
++pub(super) const LIMIT: usize = 15;
++pub(super) fn shifted(key: i32) -> Option<i32> {
++    match key {
++        80 => Some(OPEN),
++        68 => Some(PIN),
++        _ => None,
++    }
++}
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub(super) enum Command {
++    Action(i32),
++    Profile(i32),
++    Exit,
++}
++#[derive(Clone)]
++pub(super) struct Entry {
++    pub label: String,
++    pub cmd: Command,
++    search: String,
++}
++pub(super) fn catalog(game: bool, pinned: bool) -> Vec<Entry> {
++    use Command::*;
++    let list = [
++        (
++            "Открыть библиотеку · История    Ctrl+H",
++            "library history",
++            Action(20),
++        ),
++        ("Открыть ресурсы", "resources memory", Action(7100)),
++        ("Открыть настройки    Ctrl+,", "settings", Action(27)),
++        (
++            if game {
++                "Выключить Game Mode"
++            } else {
++                "Включить Game Mode"
++            },
++            "игровой режим",
++            Action(7110),
++        ),
++        (
++            "Профиль: Balanced",
++            "profile сбалансированный",
++            Profile(7104),
++        ),
++        ("Профиль: Minimal", "profile минимальный", Profile(7105)),
++        ("Профиль: Game", "profile игровой", Profile(7106)),
++        ("Профиль: Work", "profile рабочий", Profile(7107)),
++        ("Освободить память", "free memory", Action(7102)),
++        ("Новая вкладка    Ctrl+T", "new tab", Action(6)),
++        ("Закрыть вкладку    Ctrl+W", "close tab", Action(8)),
++        (
++            if pinned {
++                "Открепить вкладку    Ctrl+Shift+D"
++            } else {
++                "Закрепить вкладку    Ctrl+Shift+D"
++            },
++            "pin tab",
++            Action(PIN),
++        ),
++        (
++            "Восстановить закрытую вкладку    Ctrl+Shift+T",
++            "reopen tab",
++            Action(9),
++        ),
++        ("Открыть закладки", "bookmarks", Action(21)),
++        ("Открыть загрузки    Ctrl+J", "downloads", Action(22)),
++        ("Назад", "back", Action(1)),
++        ("Вперёд", "forward вперед", Action(2)),
++        ("Обновить / остановить    F5", "reload stop", Action(3)),
++        ("Полный экран    F11", "fullscreen", Action(12)),
++        ("Выход · закрыть окно", "quit exit", Exit),
++    ];
++    list.into_iter()
++        .map(|(label, alias, cmd)| Entry {
++            label: label.into(),
++            cmd,
++            search: format!("{label} {alias}").to_lowercase(),
++        })
++        .collect()
++}
++#[derive(Default)]
++pub(super) struct Model {
++    pub entries: Vec<Entry>,
++    pub hits: Vec<usize>,
++    pub selected: usize,
++    pub query: String,
++}
++#[derive(Debug, PartialEq, Eq)]
++pub(super) enum Step {
++    Stay,
++    Cancel,
++    Run(Command),
++}
++impl Model {
++    pub fn new(game: bool, pinned: bool) -> Self {
++        let entries = catalog(game, pinned);
++        Self {
++            hits: (0..entries.len()).collect(),
++            entries,
++            ..Default::default()
++        }
++    }
++    pub fn filter(&mut self, text: &str) -> bool {
++        let q = text.trim().to_lowercase();
++        if self.query == q {
++            return false;
++        }
++        self.query = q;
++        self.selected = 0;
++        self.hits.clear();
++        self.hits.extend(
++            self.entries
++                .iter()
++                .enumerate()
++                .filter(|(_, e)| e.search.contains(&self.query))
++                .map(|(i, _)| i),
++        );
++        true
++    }
++    pub fn visible(&self, rows: usize) -> std::ops::Range<usize> {
++        let n = rows.clamp(1, LIMIT);
++        let first = self.selected / n * n;
++        first..(first + n).min(self.hits.len())
++    }
++    pub fn key(&mut self, key: i32) -> Step {
++        match key {
++            27 => return Step::Cancel,
++            13 => {
++                if let Some(&i) = self.hits.get(self.selected) {
++                    return Step::Run(self.entries[i].cmd);
++                }
++            }
++            38 => self.selected = self.selected.saturating_sub(1),
++            40 => self.selected = (self.selected + 1).min(self.hits.len().saturating_sub(1)),
++            _ => {}
++        }
++        Step::Stay
++    }
++}
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use Command::*;
++    fn model() -> Model {
++        Model::new(false, false)
++    }
++    fn search(q: &str) -> Vec<Command> {
++        let mut m = model();
++        m.filter(q);
++        m.hits.iter().map(|&i| m.entries[i].cmd).collect()
++    }
++    #[test]
++    fn actions() {
++        let all = search("");
++        for id in [20, 7100, 27, 7110, 7102, 6, 8, 80] {
++            assert!(all.contains(&Action(id)))
++        }
++        assert!(all.contains(&Exit))
++    }
++    #[test]
++    fn english() {
++        assert_eq!(search("lib"), [Action(20)])
++    }
++    #[test]
++    fn game() {
++        assert_eq!(search("game"), [Action(7110), Profile(7106)])
++    }
++    #[test]
++    fn profiles() {
++        assert_eq!(
++            search("ПРОФИЛЬ"),
++            [Profile(7104), Profile(7105), Profile(7106), Profile(7107)]
++        )
++    }
++    #[test]
++    fn empty() {
++        assert_eq!(search("  ").len(), 20)
++    }
++    #[test]
++    fn case() {
++        assert_eq!(search(" GAME "), search("game"))
++    }
++    #[test]
++    fn missing() {
++        let mut m = model();
++        m.filter("zzzz");
++        assert!(m.hits.is_empty());
++        assert_eq!(m.key(13), Step::Stay)
++    }
++    #[test]
++    fn hotkeys() {
++        assert_eq!(shifted(80), Some(OPEN));
++        assert_eq!(shifted(68), Some(80));
++        assert_eq!(shifted(84), None)
++    }
++    #[test]
++    fn cancel() {
++        assert_eq!(model().key(27), Step::Cancel)
++    }
++    #[test]
++    fn enter() {
++        let mut m = model();
++        m.key(40);
++        assert_eq!(m.key(13), Step::Run(Action(7100)))
++    }
++    #[test]
++    fn limit() {
++        let mut m = model();
++        assert_eq!(m.visible(20), 0..15);
++        for _ in 0..30 {
++            m.key(40);
++        }
++        assert_eq!(m.visible(15), 15..20);
++        assert_eq!(m.key(13), Step::Run(Exit))
++    }
++    #[test]
++    fn changed_only() {
++        let mut m = model();
++        m.key(40);
++        assert!(m.filter("game"));
++        assert!(!m.filter("Game"));
++        assert_eq!(m.selected, 0);
++        m.key(38);
++        assert_eq!(m.selected, 0)
++    }
++    #[test]
++    fn labels() {
++        let m = Model::new(true, true);
++        assert!(m.entries[3].label.contains("Выключить"));
++        assert!(m.entries[11].label.contains("Открепить"))
++    }
++}
+diff --git a/examples/cefsimple/src/shared/shell.rs b/examples/cefsimple/src/shared/shell.rs
+index 9c6cd91..0648149 100644
+--- a/examples/cefsimple/src/shared/shell.rs
++++ b/examples/cefsimple/src/shared/shell.rs
+@@ -33,6 +33,10 @@ mod resource_panel_data;
+ mod resource_panel;
+ #[path="sleeping_tabs.rs"]
+ mod sleeping_tabs;
++#[path="palette_model.rs"]
++mod palette_model;
++#[path="command_palette.rs"]
++mod command_palette;
+ #[path="game_control.rs"]
+ mod game_control;
+ #[path="game_mode.rs"]
+@@ -142,6 +146,7 @@ pub(super) struct Shell {
+     engine: String,
+     profile: PathBuf,
+     home: String,
++    palette: Option<Window>,
+     resource_panel: Option<resource_panel::Dock>,
+     resource_events: [Option<resource_panel::Event>;3],
+     library: library::Library,
+@@ -1793,7 +1798,7 @@ wrap_window_delegate! {struct MainWindow{state:State,initial:Vec<SavedTab>,selec
+             super::startup::record("controls_created");
+             restore_tabs(&self.state, &self.initial, self.selected);
+             super::startup::record("initial_tab_activated");
+-            for (cmd,key,shift,ctrl) in [(70,83,1,1),(71,70,1,1),(53,78,1,1),(54,73,1,1),(80,80,1,1),(81,37,1,1),(82,39,1,1),(27,188,0,1),(7,76,0,1),(6,84,0,1),(8,87,0,1),(9,84,1,1),(3,116,0,0),(10,9,0,1),(11,9,1,1),(23,68,0,1),(20,72,0,1),(22,74,0,1),(12,122,0,0),(13,27,0,0)]{w.set_accelerator(cmd,key,shift,ctrl,0,1);}
++            for (cmd,key,shift,ctrl) in [(70,83,1,1),(71,70,1,1),(53,78,1,1),(54,73,1,1),(palette_model::OPEN,80,1,1),(palette_model::PIN,68,1,1),(81,37,1,1),(82,39,1,1),(27,188,0,1),(7,76,0,1),(6,84,0,1),(8,87,0,1),(9,84,1,1),(3,116,0,0),(10,9,0,1),(11,9,1,1),(23,68,0,1),(20,72,0,1),(22,74,0,1),(12,122,0,0),(13,27,0,0)]{w.set_accelerator(cmd,key,shift,ctrl,0,1);}
+             super::startup::record("window_show_enter");w.show();super::startup::record("window_show_returned");layout(&self.state);library::check(&self.state);site::check(&self.state);
+             #[cfg(windows)]
+             start_resources(&self.state);
+@@ -1801,7 +1806,7 @@ wrap_window_delegate! {struct MainWindow{state:State,initial:Vec<SavedTab>,selec
+             if !global_switch("velocity-shell-check").is_empty(){let mut task=ShellCheck::new(self.state.clone(),0);post_delayed_task(ThreadId::UI,Some(&mut task),2000);}
+         }
+         fn on_window_fullscreen_transition(&self,_window:Option<&mut Window>,completed:i32){if completed!=0{invalidate(&self.state,|u|u.layout=true);}}
+-        fn on_accelerator(&self,_window:Option<&mut Window>,command_id:i32)->i32{self.state.borrow_mut().site.last_accelerator=command_id;if command_id==13{let d=self.state.borrow();if !d.manual_fullscreen&&d.page_fullscreen.is_none()&&d.resource_panel.is_none()&&d.library.panel.is_none()&&!d.menu_open.get(){return 0}}action(&self.state,command_id);1}
++        fn on_accelerator(&self,_window:Option<&mut Window>,command_id:i32)->i32{self.state.borrow_mut().site.last_accelerator=command_id;if command_id==13{let d=self.state.borrow();if !d.manual_fullscreen&&d.page_fullscreen.is_none()&&d.resource_panel.is_none()&&d.library.panel.is_none()&&!d.menu_open.get(){return 0}}if command_id==palette_model::OPEN{command_palette::open(&self.state)}else{action(&self.state,command_id)}1}
+         fn can_close(&self,_window:Option<&mut Window>)->i32{
+             if self.state.borrow().tabs.is_empty(){return 1}
+             if self.state.borrow().closing { return 0; }
+@@ -1879,6 +1884,7 @@ fn open_window(profile:PathBuf,appearance:design::Preferences,engine:String,home
+     resource_profile.install(&mut resources, &mut governor);
+     if !private { diagnostics::profile_active(resource_profile as u64); }
+     let state = Shared::new(RefCell::new(Shell {
++        palette: None,
+         resource_panel: None,
+         resource_events: [None;3],
+         game_mode: Default::default(),
+@@ -1962,8 +1968,8 @@ wrap_task! {struct ShellCheck{state:State,step:i32} impl Task{fn execute(&self){
+     let mut next=ShellCheck::new(self.state.clone(),self.step+1);post_delayed_task(ThreadId::UI,Some(&mut next),1500);
+ }}}
+ 
+-fn shortcut(e:&KeyEvent)->Option<i32>{if e.type_!=KeyEventType::RAWKEYDOWN||e.modifiers&(8|128)!=0{return None}let shift=e.modifiers&2!=0;let ctrl=e.modifiers&4!=0;if ctrl{match(e.windows_key_code,shift){(83,true)=>Some(70),(70,true)=>Some(71),(78,true)=>Some(53),(73,true)=>Some(54),(80,true)=>Some(80),(37,true)=>Some(81),(39,true)=>Some(82),(188,false)=>Some(27),(76,false)=>Some(7),(84,false)=>Some(6),(87,false)=>Some(8),(84,true)=>Some(9),(9,false)=>Some(10),(9,true)=>Some(11),(68,false)=>Some(23),(72,false)=>Some(20),(74,false)=>Some(22),_=>None}}else if !shift{match e.windows_key_code{116=>Some(3),122=>Some(12),27=>Some(13),_=>None}}else{None}}
++fn shortcut(e:&KeyEvent)->Option<i32>{if e.type_!=KeyEventType::RAWKEYDOWN||e.modifiers&(8|128)!=0{return None}let shift=e.modifiers&2!=0;let ctrl=e.modifiers&4!=0;if ctrl{match(e.windows_key_code,shift){(83,true)=>Some(70),(70,true)=>Some(71),(78,true)=>Some(53),(73,true)=>Some(54),(key @ (80|68),true)=>palette_model::shifted(key),(37,true)=>Some(81),(39,true)=>Some(82),(188,false)=>Some(27),(76,false)=>Some(7),(84,false)=>Some(6),(87,false)=>Some(8),(84,true)=>Some(9),(9,false)=>Some(10),(9,true)=>Some(11),(68,false)=>Some(23),(72,false)=>Some(20),(74,false)=>Some(22),_=>None}}else if !shift{match e.windows_key_code{116=>Some(3),122=>Some(12),27=>Some(13),_=>None}}else{None}}
+ wrap_keyboard_handler!{struct ShellKeys{state:State,id:u64}impl KeyboardHandler{
+ #[cfg(windows)]
+-fn on_pre_key_event(&self,_browser:Option<&mut Browser>,event:Option<&KeyEvent>,_os_event:Option<&mut cef::sys::MSG>,_is_shortcut:Option<&mut i32>)->i32{let Some(cmd)=event.and_then(shortcut)else{return 0};{let d=self.state.borrow();if d.active!=self.id{return 0}if cmd==13&&!d.manual_fullscreen&&d.page_fullscreen.is_none()&&d.resource_panel.is_none()&&d.library.panel.is_none()&&!d.menu_open.get(){return 0}}self.state.borrow_mut().site.last_accelerator=cmd;action(&self.state,cmd);1}
++fn on_pre_key_event(&self,_browser:Option<&mut Browser>,event:Option<&KeyEvent>,_os_event:Option<&mut cef::sys::MSG>,_is_shortcut:Option<&mut i32>)->i32{let Some(cmd)=event.and_then(shortcut)else{return 0};{let d=self.state.borrow();if d.active!=self.id{return 0}if cmd==13&&!d.manual_fullscreen&&d.page_fullscreen.is_none()&&d.resource_panel.is_none()&&d.library.panel.is_none()&&!d.menu_open.get(){return 0}}self.state.borrow_mut().site.last_accelerator=cmd;if cmd==palette_model::OPEN{command_palette::open(&self.state)}else{action(&self.state,cmd)}1}
+ }}

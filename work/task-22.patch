@@ -1,0 +1,541 @@
+diff --git a/assets/home-lite.css b/assets/home-lite.css
+new file mode 100644
+index 0000000..514838b
+--- /dev/null
++++ b/assets/home-lite.css
+@@ -0,0 +1,25 @@
++html{color-scheme:dark;--bg:#101116;--fg:#f3eee9;--muted:#bcb9c3;--surface:#1d1e26;--line:#393944;--accent:#efa9bd}
++html.light{color-scheme:light;--bg:#f4f2ee;--fg:#24232a;--muted:#605d67;--surface:#fff;--line:#d8d5d3;--accent:#863248}
++*{box-sizing:border-box}
++body{margin:0;background:var(--bg);color:var(--fg);font:15px "Segoe UI",sans-serif}
++main{width:min(720px,92%);margin:clamp(28px,20vh,220px) auto 48px;text-align:center}
++h1{font-size:clamp(30px,5vw,46px);font-weight:600;letter-spacing:-.04em}
++small{font-size:14px;letter-spacing:.08em;text-transform:uppercase;color:var(--accent)}
++form,.quick-link-row{display:flex;align-items:center;gap:8px}
++#search{background:var(--surface);border:1px solid var(--line);border-radius:18px;padding:8px}
++button,input{font:inherit;color:inherit;background:var(--surface);border:0;border-radius:10px;padding:10px}
++button,summary{cursor:pointer}
++input{flex:1;min-width:0}
++input::placeholder,summary{color:var(--muted)}
++.go{font-size:22px;padding:5px 14px}
++button:hover,a:hover,summary:hover,.go{color:var(--accent)}
++:focus-visible{outline:2px solid var(--accent)}
++nav{display:flex;flex-wrap:wrap;justify-content:center;gap:20px 10px;margin:32px auto}
++a{width:98px;text-decoration:none;color:inherit}
++a span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
++.quick-letter{display:block;background:var(--surface);color:var(--accent);border-radius:16px;width:48px;margin:0 auto 8px;line-height:48px;font-size:19px}
++details{font-size:14px}
++summary{padding:10px}
++.quick-link-row{justify-content:space-between;text-align:left;border-bottom:1px solid var(--line);padding:6px 0;overflow-wrap:anywhere}
++#quick-link-form{margin-top:14px;flex-wrap:wrap}
++#quick-link-form input{flex-basis:160px}
+diff --git a/assets/home-lite.html b/assets/home-lite.html
+new file mode 100644
+index 0000000..03647dd
+--- /dev/null
++++ b/assets/home-lite.html
+@@ -0,0 +1,34 @@
++<!doctype html>
++<html lang="ru">
++<head>
++  <meta charset="utf-8">
++  <meta name="viewport" content="width=device-width, initial-scale=1">
++  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; form-action https://www.google.com https://yandex.ru; base-uri 'none'">
++  <title>Новая вкладка</title>
++  <link rel="stylesheet" href="home-lite.css">
++  <script defer src="home-lite.js"></script>
++  <script defer src="quicklinks.js"></script>
++</head>
++<body>
++  <main>
++    <h1>Mayersttly <small>Lite</small></h1>
++    <form id="search" role="search">
++      <button id="engine" type="button" title="Сменить поисковую систему"></button>
++      <input id="query" aria-label="Поиск или адрес" placeholder="Поиск или адрес" autocomplete="off" autofocus required>
++      <button type="submit" class="go" aria-label="Найти">→</button>
++    </form>
++    <nav id="quick-links" aria-label="Быстрые ссылки"></nav>
++    <details>
++      <summary>Настроить ссылки</summary>
++      <div id="quick-links-list"></div>
++      <form id="quick-link-form">
++        <input id="quick-link-title" placeholder="Название" aria-label="Название" maxlength="40" required>
++        <input id="quick-link-url" placeholder="https://" aria-label="Адрес ссылки" type="url" maxlength="2048" required>
++        <button type="submit">Добавить</button>
++      </form>
++      <p role="status" id="quick-link-status"></p>
++      <button id="quick-links-reset" type="button">Вернуть стандартные ссылки</button>
++    </details>
++  </main>
++</body>
++</html>
+diff --git a/assets/home-lite.js b/assets/home-lite.js
+new file mode 100644
+index 0000000..88324e6
+--- /dev/null
++++ b/assets/home-lite.js
+@@ -0,0 +1,8 @@
++'use strict';
++const prefs=new URLSearchParams(location.search);
++document.documentElement.classList.toggle('light',prefs.get('theme')==='light');
++let engine=prefs.get('engine')==='yandex'?'yandex':'google';
++const form=document.querySelector('#search'),button=document.querySelector('#engine');
++function update(){button.textContent=engine==='yandex'?'Яндекс⌄':'Google⌄';form.action=engine==='yandex'?'https://yandex.ru/search/':'https://www.google.com/search';document.querySelector('#query').name=engine==='yandex'?'text':'q'}
++button.addEventListener('click',()=>{engine=engine==='google'?'yandex':'google';update()});update();
++form.addEventListener('submit',e=>{e.preventDefault();let q=document.querySelector('#query').value.trim();if(!q)return;let selected=engine;if(/^[gy]\s/.test(q)){selected=q[0]==='y'?'yandex':'google';q=q.slice(2).trim()}if(!q)return;let target;try{const candidate=/^https?:\/\//i.test(q)?q:!q.includes(' ')&&(/^[^/]+\.[^/]+/.test(q)||/^localhost(:\d+)?(\/|$)/.test(q))?'https://'+q:null;if(candidate){const u=new URL(candidate);if(['https:','http:'].includes(u.protocol)&&u.hostname&&!u.username&&!u.password)target=u.href;}}catch{}if(!target){const u=new URL(selected==='yandex'?'https://yandex.ru/search/':'https://www.google.com/search');u.searchParams.set(selected==='yandex'?'text':'q',q);target=u.href}location.assign(target)});
+diff --git a/examples/cefsimple/src/shared/command_palette.rs b/examples/cefsimple/src/shared/command_palette.rs
+index 840e069..33c26c7 100644
+--- a/examples/cefsimple/src/shared/command_palette.rs
++++ b/examples/cefsimple/src/shared/command_palette.rs
+@@ -272,7 +272,14 @@ pub(super) fn open(s: &State) {
+         let game = d.game_mode.enabled;
+         let pinned = d.tabs.iter().any(|t| t.id == d.active && t.data.pinned);
+         Shared::new(RefCell::new(Palette {
+-            model: Model::new(game, pinned),
++            model: {
++                let mut model = Model::new(game, pinned);
++                if d.private {
++                    model.entries.retain(|e| e.cmd != Command::Action(lite_home::TOGGLE));
++                    model.hits = (0..model.entries.len()).collect();
++                }
++                model
++            },
+             prefs: d.appearance.clone(),
+             rows: vec![],
+             footer: None,
+diff --git a/examples/cefsimple/src/shared/design.rs b/examples/cefsimple/src/shared/design.rs
+index 0386528..6305c1a 100644
+--- a/examples/cefsimple/src/shared/design.rs
++++ b/examples/cefsimple/src/shared/design.rs
+@@ -62,16 +62,64 @@ pub(super) fn window_frame(w:&Window,p:&Preferences){
+         }
+     }
+ }
+-#[derive(Clone,Serialize,Deserialize)]
+-#[serde(default)]
+-pub(super) struct Preferences { pub light:bool,pub mascots:u8,pub decor:bool }
+-impl Default for Preferences {fn default()->Self{Self{light:false,mascots:0,decor:true}}}
+-pub(super) fn read(profile:&std::path::Path)->Preferences{fs::metadata(profile.join("appearance.json")).ok().filter(|m|m.len()<4096).and_then(|_|fs::read(profile.join("appearance.json")).ok()).and_then(|b|serde_json::from_slice(&b).ok()).unwrap_or_default()}
+-pub(super) fn home(p:&Preferences,engine:&str)->String{let path=std::env::current_exe().unwrap().parent().unwrap().join("assets/home.html");let mut u=url::Url::from_file_path(path).unwrap();u.query_pairs_mut().append_pair("theme",if p.light{"light"}else{"dark"}).append_pair("mascots",match p.mascots{1=>"her",2=>"him",3=>"none",_=>"both"}).append_pair("decor",if p.decor{"1"}else{"0"}).append_pair("engine",engine);u.into()}
++pub(super) use super::lite_home::{Preferences, read, home};
++
++pub(super) fn toggle_lite(s: &State) {
++    {
++        let mut d = s.borrow_mut();
++        if d.private { return; }
++        let profile = d.profile.clone();
++        if let Err(e) = lite_home::toggle(&profile, &mut d.appearance) {
++            d.error = Some(format!("Не удалось сохранить оформление: {e}"));
++            return;
++        }
++        // Keep mounted views and closed-tab records intact.
++        d.home = home(&d.appearance, &d.engine);
++        diagnostics::lite_home(d.appearance.lite_home);
++        diagnostics::hit::lite_home_toggle_count();
++    }
++    invalidate(s, |u| u.theme = true);
++}
+ pub(super) fn colors(p:&Preferences)->(u32,u32,u32,u32){if p.light{(0xfff4f2ee,0xff24232a,0xffe9e6e1,0xff863248)}else{(0xff0d0e12,0xffeeeae3,0xff1d1e26,0xffe5a4b5)}}
+ pub(super) fn button(b:&LabelButton,p:&Preferences,active:bool){let(bg,fg,surface,accent)=colors(p);b.set_font_list(Some(&CefString::from("Segoe UI Variable, Segoe UI, 13px")));b.set_background_color(if active{surface}else{bg});b.set_ink_drop_enabled(1);for st in [ButtonState::NORMAL,ButtonState::HOVERED,ButtonState::PRESSED]{b.set_text_color(st,if active{accent}else{fg});}b.set_text_color(ButtonState::DISABLED,if p.light{0xff64616d}else{0xffaaa9b5});}
+ pub(super) fn apply(s:&Shell){let(bg,fg,surface,accent)=colors(&s.appearance);if s.applied_theme.get()!=Some(s.appearance.light){s.icon_cache.bump_theme();s.applied_theme.set(Some(s.appearance.light));if let Some(w)=&s.window{for(id,color)in [(ColorId::COLOR_PRIMARY_BACKGROUND,bg),(ColorId::COLOR_WINDOW_BACKGROUND,bg),(ColorId::COLOR_DIALOG_BACKGROUND,bg),(ColorId::COLOR_PRIMARY_FOREGROUND,fg),(ColorId::COLOR_TEXTFIELD_BACKGROUND,surface),(ColorId::COLOR_TEXTFIELD_FOREGROUND,fg),(ColorId::COLOR_FOCUSABLE_BORDER_FOCUSED,accent)]{w.set_theme_color(id.get_raw(),color);}w.theme_changed();window_frame(w,&s.appearance);}}if let Some(w)=&s.window{w.set_background_color(bg);}for bar in &s.bars{bar.set_background_color(bg);}if let Some(rail)=&s.rail{paint(&View::from(rail),&s.appearance);}for b in &s.controls{button(b,&s.appearance,false);}for t in &s.tabs{button(&t.button,&s.appearance,t.id==s.active);button(&t.close,&s.appearance,t.id==s.active);t.button.set_tooltip_text(Some(&CefString::from(t.data.title.as_str())));}if let Some(a)=&s.address{a.set_background_color(surface);a.apply_text_color(fg,None);}if let Some(n)=&s.notice{button(n,&s.appearance,true);}apply_settings(s); }
+-pub(super) fn changed(s:&State){let loads={let mut d=s.borrow_mut();let old=d.home.clone();let new=if d.private{privacy::home()}else{home(&d.appearance,&d.engine)};d.home=new.clone();let mut loads=vec![];for t in &mut d.tabs{if t.data.url==old{t.data.url=new.clone();if let Some(v)=t.view.clone(){loads.push((v,new.clone()));}}}for t in &mut d.closed{if t.url==old{t.url=new.clone();}}let result=if d.private{Ok(())}else{(||->Result<(),String>{fs::create_dir_all(&d.profile).map_err(|e|e.to_string())?;let temp=d.profile.join("appearance.json.tmp");fs::write(&temp,serde_json::to_vec_pretty(&d.appearance).unwrap()).map_err(|e|e.to_string())?;fs::rename(temp,d.profile.join("appearance.json")).map_err(|e|e.to_string())})()};if let Err(e)=result{d.error=Some(format!("Не удалось сохранить оформление: {e}"));}loads};for(v,u)in loads{if let Some(f)=v.browser().and_then(|b|b.main_frame()){f.load_url(Some(&CefString::from(u.as_str())));}}invalidate(s,|u|u.theme=true);library::update(s);dirty(s);}
++pub(super) fn changed(s: &State) {
++    let loads = {
++        let mut d = s.borrow_mut();
++        let old = d.home.clone();
++        let new = if d.private { privacy::home() } else { home(&d.appearance, &d.engine) };
++        let other_old = lite_home::variant(&old, !d.appearance.lite_home);
++        let other_new = lite_home::variant(&new, !d.appearance.lite_home);
++        d.home = new.clone();
++        // Keep both kinds of already-open home tabs in their original mode.
++        let update = |url: &mut String| {
++            if *url == old { url.clone_from(&new); true }
++            else if *url == other_old { url.clone_from(&other_new); true }
++            else { false }
++        };
++        let mut loads = vec![];
++        for t in &mut d.tabs {
++            if update(&mut t.data.url) {
++                if let Some(v) = t.view.clone() { loads.push((v, t.data.url.clone())); }
++            }
++        }
++        for t in &mut d.closed { update(&mut t.url); }
++        if !d.private {
++            if let Err(e) = lite_home::save(&d.profile, &d.appearance) {
++                d.error = Some(format!("Не удалось сохранить оформление: {e}"));
++            }
++        }
++        loads
++    };
++    for (v,u) in loads {
++        if let Some(f) = v.browser().and_then(|b| b.main_frame()) {
++            f.load_url(Some(&CefString::from(u.as_str())));
++        }
++    }
++    invalidate(s, |u| u.theme = true);
++    library::update(s);
++    dirty(s);
++}
+ pub(super) fn confirm_history(s:&State){if let Some(w)=s.borrow().clear_window.clone(){w.activate();return}let mut d=ClearWindow::new(s.clone());window_create_top_level(Some(&mut d));}
+ pub(super) fn clear_answer(s:&State,yes:bool){if yes{let mut d=s.borrow_mut();let changed=!d.library.data.history.is_empty();d.library.data.history.clear();drop(d);if changed{mark(s, |f| f.history=true);}library::update(s);}let w=s.borrow().clear_window.clone();if let Some(w)=w{w.close();}}
+ wrap_window_delegate!{struct ClearWindow{state:State}impl ViewDelegate{fn preferred_size(&self,_v:Option<&mut View>)->Size{Size{width:480,height:210}}}impl PanelDelegate{}impl WindowDelegate{
+@@ -113,9 +161,13 @@ pub(super) fn apply_settings(s: &Shell) {
+     if let Some(panel)=&ui.panel { paint(&View::from(panel), &s.appearance); }
+     for (i,b) in ui.nav.iter().enumerate(){button(b,&s.appearance,i==ui.section);icon(s,Slot::Nav(i),b,[I::Palette,I::Tab,I::Search,I::Data,I::Download,I::Info,I::Shield,I::Key][i],i==ui.section,true);let text=CefString::from(&b.text()).to_string();b.set_accessible_name(Some(&CefString::from(format!("{text}{}",if i==ui.section{" · выбрано"}else{""}).as_str())));}
+     for (i,b) in ui.controls.iter().enumerate() {
+-        let selected=match b.id(){28=>!s.appearance.light,29=>s.appearance.light,52=>s.appearance.mascots==0,46..=48=>s.appearance.mascots==(b.id()-45)as u8,49=>s.engine=="google",50=>s.engine=="yandex",31=>s.appearance.decor,_=>false};
++        let selected=match b.id(){28=>!s.appearance.light,29=>s.appearance.light,52=>s.appearance.mascots==0,46..=48=>s.appearance.mascots==(b.id()-45)as u8,49=>s.engine=="google",50=>s.engine=="yandex",31=>s.appearance.decor,lite_home::TOGGLE=>s.appearance.lite_home,_=>false};
+         button(b,&s.appearance,selected);
+         let glyph=match b.id(){28|29=>Some(I::Palette),41|4=>Some(I::Tab),49|50=>Some(I::Search),31=>Some(I::Data),_=>None};if let Some(name)=glyph{icon(s,Slot::Setting(i),b,name,selected,true);}
++        if b.id() == lite_home::TOGGLE {
++            label_text(b, if s.appearance.lite_home { "Lite Home: включён" } else { "Lite Home: выключен" });
++            b.set_tooltip_text(Some(&CefString::from("Применяется к новым вкладкам")));
++        }
+         if b.id()==31 {label_text(b,if s.appearance.decor{"Код и сетка: включены"}else{"Код и сетка: выключены"});}
+         let text=CefString::from(&b.text()).to_string();
+         b.set_accessible_name(Some(&CefString::from(format!("{text}{}",if selected{" · выбрано"}else{""}).as_str())));
+@@ -157,7 +209,11 @@ pub(super) fn settings_section(s:&State,section:usize) {
+             settings_label(s,&body,"Маскоты отображаются только на новой вкладке",false,&mut labels);
+             settings_actions(s,&body,&[(52,"Оба маскота"),(46,"Девушка")],&mut controls);
+             settings_actions(s,&body,&[(47,"Парень"),(48,"Скрыть маскотов")],&mut controls);
+-            settings_actions(s,&body,&[(31,"Код и сетка")],&mut controls);
++            if s.borrow().private {
++                settings_actions(s,&body,&[(31,"Код и сетка")],&mut controls);
++            } else {
++                settings_actions(s,&body,&[(31,"Код и сетка"),(lite_home::TOGGLE,"Lite Home")],&mut controls);
++            }
+             settings_actions(s,&body,&[(79,"Сцены и виджеты…")],&mut controls);
+         },
+         2=>{
+@@ -220,7 +276,7 @@ pub(super) fn command(s:&State,c:i32){match c{
+     30=>{let n=s.borrow().appearance.mascots;s.borrow_mut().appearance.mascots=(n+1)%4;changed(s)},
+     31=>{let v=s.borrow().appearance.decor;s.borrow_mut().appearance.decor=!v;changed(s)},32=>action(s,5),
+     33=>{let id=s.borrow().tabs.iter().find(|t|t.data.url==SETTINGS_URL).map(|t|t.id);if let Some(id)=id{close_tab(s,id);}},
+-    79=>{if s.borrow().private{return}let url=format!("{}&personalize=1",s.borrow().home);new_tab(s,SavedTab{ pinned:false,url,title:"Оформление главной".into()},true);},
++    79=>{if s.borrow().private{return}let url=format!("{}&personalize=1",lite_home::variant(&s.borrow().home,false));new_tab(s,SavedTab{ pinned:false,url,title:"Оформление главной".into()},true);},
+     40..=45=>settings_section(s,(c-40)as usize),
+     46..=48=>{s.borrow_mut().appearance.mascots=(c-45)as u8;changed(s)},
+     49|50=>{s.borrow_mut().engine=if c==49{"google"}else{"yandex"}.into();changed(s)},
+diff --git a/examples/cefsimple/src/shared/diagnostics.rs b/examples/cefsimple/src/shared/diagnostics.rs
+index e2841f1..e4bdecb 100644
+--- a/examples/cefsimple/src/shared/diagnostics.rs
++++ b/examples/cefsimple/src/shared/diagnostics.rs
+@@ -18,6 +18,10 @@ pub(crate) fn game_switch(on: bool) {
+         hit::game_mode_disable_count();
+     }
+ }
++static LITE_HOME: AtomicBool = AtomicBool::new(false);
++pub(crate) fn lite_home(enabled_now: bool) {
++    if enabled() { LITE_HOME.store(enabled_now, Relaxed); }
++}
+ static ACTIVE_PROFILE: AtomicU64 = AtomicU64::new(0);
+ pub(crate) fn profile_active(code: u64) {
+     if enabled() { ACTIVE_PROFILE.store(code, Relaxed); }
+@@ -50,6 +54,7 @@ macro_rules! counters {
+         pub fn snapshot() -> Vec<(&'static str, u64)> {
+             let mut data = vec![$((stringify!($name), values::$name.load(Relaxed))),+];
+             data.push(("game_mode_enabled", u64::from(GAME_WINDOWS.load(Relaxed) > 0)));
++            data.push(("lite_home_enabled", u64::from(LITE_HOME.load(Relaxed))));
+             data.push(("resource_profile_active", ACTIVE_PROFILE.load(Relaxed)));
+             data.extend(lifecycle_snapshot());
+             data.extend(library_metrics());
+@@ -118,6 +123,8 @@ counters!(
+     resource_profile_change_count,
+     resource_profile_saved_count,
+     resource_profile_load_failed_count,
++    lite_home_newtab_count,
++    lite_home_toggle_count,
+     command_palette_opened_count,
+     command_palette_command_executed_count,
+     command_palette_filter_count,
+diff --git a/examples/cefsimple/src/shared/lite_home.rs b/examples/cefsimple/src/shared/lite_home.rs
+new file mode 100644
+index 0000000..d404b57
+--- /dev/null
++++ b/examples/cefsimple/src/shared/lite_home.rs
+@@ -0,0 +1,173 @@
++use serde::{Deserialize, Serialize};
++use std::{fs, io, path::Path};
++pub(super) const TOGGLE: i32 = 7200;
++#[derive(Clone, Serialize, Deserialize)]
++#[serde(default)]
++pub(super) struct Preferences {
++    pub light: bool,
++    pub mascots: u8,
++    pub decor: bool,
++    #[serde(default)]
++    pub lite_home: bool,
++}
++impl Default for Preferences {
++    fn default() -> Self {
++        Self {
++            light: false,
++            mascots: 0,
++            decor: true,
++            lite_home: false,
++        }
++    }
++}
++pub(super) fn read(profile: &Path) -> Preferences {
++    let file = profile.join("appearance.json");
++    fs::metadata(&file)
++        .ok()
++        .filter(|m| m.len() < 4096)
++        .and_then(|_| fs::read(file).ok())
++        .and_then(|b| serde_json::from_slice(&b).ok())
++        .unwrap_or_default()
++}
++pub(super) fn save(profile: &Path, p: &Preferences) -> io::Result<()> {
++    fs::create_dir_all(profile)?;
++    let temp = profile.join("appearance.json.tmp");
++    fs::write(&temp, serde_json::to_vec_pretty(p)?)?;
++    fs::rename(temp, profile.join("appearance.json"))
++}
++pub(super) fn toggle(profile: &Path, p: &mut Preferences) -> io::Result<()> {
++    let mut next = p.clone();
++    next.lite_home = !next.lite_home;
++    save(profile, &next)?;
++    *p = next;
++    Ok(())
++}
++pub(super) fn home(p: &Preferences, engine: &str) -> String {
++    let path = std::env::current_exe()
++        .unwrap()
++        .parent()
++        .unwrap()
++        .join(if p.lite_home {
++            "assets/home-lite.html"
++        } else {
++            "assets/home.html"
++        });
++    let mut u = url::Url::from_file_path(path).unwrap();
++    u.query_pairs_mut()
++        .append_pair("theme", if p.light { "light" } else { "dark" })
++        .append_pair(
++            "mascots",
++            match p.mascots {
++                1 => "her",
++                2 => "him",
++                3 => "none",
++                _ => "both",
++            },
++        )
++        .append_pair("decor", if p.decor { "1" } else { "0" })
++        .append_pair("engine", engine);
++    u.into()
++}
++// Only swap the bundled filename. Keep the directory and all URL parameters exact.
++pub(super) fn variant(home: &str, lite: bool) -> String {
++    let Some((path, q)) = home.split_once('?') else {
++        return home.into();
++    };
++    let Some((base, file)) = path.rsplit_once('/') else {
++        return home.into();
++    };
++    if !home.starts_with("file:") || !matches!(file, "home.html" | "home-lite.html") {
++        return home.into();
++    }
++    let file = if lite { "home-lite.html" } else { "home.html" };
++    format!("{base}/{file}?{q}")
++}
++pub(super) fn matches(value: &str, home: &str) -> bool {
++    value == home
++        || (value.starts_with("file:")
++            && value == variant(home, !home.contains("/home-lite.html?")))
++}
++#[cfg(test)]
++mod tests {
++    use super::*;
++    fn prefs() -> Preferences {
++        serde_json::from_str(r#"{"light":true,"mascots":2,"decor":false}"#).unwrap()
++    }
++    #[test]
++    fn legacy() {
++        let p = prefs();
++        assert!(p.light && !p.decor && !p.lite_home);
++        assert_eq!(p.mascots, 2)
++    }
++    #[test]
++    fn defaults() {
++        let p: Preferences = serde_json::from_str("{}").unwrap();
++        assert!(!p.lite_home && p.decor)
++    }
++    #[test]
++    fn normal() {
++        assert!(
++            home(&prefs(), "google")
++                .contains("/assets/home.html?theme=light&mascots=him&decor=0&engine=google")
++        )
++    }
++    #[test]
++    fn lite() {
++        let mut p = prefs();
++        p.lite_home = true;
++        assert!(
++            home(&p, "yandex")
++                .contains("/assets/home-lite.html?theme=light&mascots=him&decor=0&engine=yandex")
++        )
++    }
++    #[test]
++    fn keys() {
++        let mut p = prefs();
++        p.lite_home = true;
++        assert_eq!(
++            serde_json::to_value(p).unwrap(),
++            serde_json::json!({"light":true,"mascots":2,"decor":false,"lite_home":true})
++        )
++    }
++    #[test]
++    fn roundtrip() {
++        let dir = std::env::temp_dir().join(format!("mst22-{}", std::process::id()));
++        fs::create_dir(&dir).unwrap();
++        let mut p = prefs();
++        for expected in [true, false] {
++            toggle(&dir, &mut p).unwrap();
++            let saved = read(&dir);
++            assert_eq!(saved.lite_home, expected);
++            assert!(saved.light && !saved.decor && saved.mascots == 2)
++        }
++        fs::remove_dir_all(dir).unwrap()
++    }
++    #[test]
++    fn failed_write() {
++        let mut p = prefs();
++        assert!(toggle(&std::env::current_exe().unwrap(), &mut p).is_err());
++        assert!(!p.lite_home)
++    }
++    #[test]
++    fn both_variants() {
++        let h = home(&prefs(), "google");
++        let l = variant(&h, true);
++        assert!(matches(&h, &l) && matches(&l, &h));
++        assert_eq!(variant(&l, false), h);
++        assert!(!matches("file:///other/home-lite.html", &h));
++        assert!(!matches("https://example.org", &h))
++    }
++    #[test]
++    fn private_unchanged() {
++        let p = "file:///assets/private.html";
++        assert_eq!(variant(p, true), p)
++    }
++    #[test]
++    fn palette() {
++        use super::super::palette_model::{Command, Model, Step};
++        let mut m = Model::new(false, false);
++        m.filter("lite home");
++        assert_eq!(m.hits.len(), 1);
++        assert_eq!(m.key(13), Step::Run(Command::Action(TOGGLE)))
++    }
++}
+diff --git a/examples/cefsimple/src/shared/palette_model.rs b/examples/cefsimple/src/shared/palette_model.rs
+index 5100d46..d2b70eb 100644
+--- a/examples/cefsimple/src/shared/palette_model.rs
++++ b/examples/cefsimple/src/shared/palette_model.rs
+@@ -31,6 +31,7 @@ pub(super) fn catalog(game: bool, pinned: bool) -> Vec<Entry> {
+         ),
+         ("Открыть ресурсы", "resources memory", Action(7100)),
+         ("Открыть настройки    Ctrl+,", "settings", Action(27)),
++        ("Переключить Lite Home", "toggle lite home лёгкая главная новая вкладка", Action(super::lite_home::TOGGLE)),
+         (
+             if game {
+                 "Выключить Game Mode"
+@@ -177,7 +178,7 @@ mod tests {
+     }
+     #[test]
+     fn empty() {
+-        assert_eq!(search("  ").len(), 20)
++        assert_eq!(search("  ").len(), 21)
+     }
+     #[test]
+     fn case() {
+@@ -213,7 +214,7 @@ mod tests {
+         for _ in 0..30 {
+             m.key(40);
+         }
+-        assert_eq!(m.visible(15), 15..20);
++        assert_eq!(m.visible(15), 15..21);
+         assert_eq!(m.key(13), Step::Run(Exit))
+     }
+     #[test]
+@@ -229,7 +230,7 @@ mod tests {
+     #[test]
+     fn labels() {
+         let m = Model::new(true, true);
+-        assert!(m.entries[3].label.contains("Выключить"));
+-        assert!(m.entries[11].label.contains("Открепить"))
++        assert!(m.entries[4].label.contains("Выключить"));
++        assert!(m.entries[12].label.contains("Открепить"))
+     }
+ }
+diff --git a/examples/cefsimple/src/shared/shell.rs b/examples/cefsimple/src/shared/shell.rs
+index 0648149..ba4cfa8 100644
+--- a/examples/cefsimple/src/shared/shell.rs
++++ b/examples/cefsimple/src/shared/shell.rs
+@@ -35,6 +35,8 @@ mod resource_panel;
+ mod sleeping_tabs;
+ #[path="palette_model.rs"]
+ mod palette_model;
++#[path="lite_home.rs"]
++mod lite_home;
+ #[path="command_palette.rs"]
+ mod command_palette;
+ #[path="game_control.rs"]
+@@ -176,7 +178,7 @@ fn profile()->PathBuf{super::security::profile_path(&command_line_get_global().u
+ fn safe_url(value: &str, home: &str) -> Option<String> {
+     if value==design::SETTINGS_URL{return Some(value.into());}
+     if value == "velocity:newtab" && !home.is_empty(){return Some(home.into());}
+-    if value == home || value == format!("{home}&personalize=1") {
++    if lite_home::matches(value, home) || value == format!("{}&personalize=1", lite_home::variant(home,false)) {
+         return Some(value.into());
+     }
+     let u = url::Url::parse(value).ok()?;
+@@ -239,7 +241,7 @@ fn snapshot(s: &Shell) -> Session {
+         version: 1,
+         engine: s.engine.clone(),
+         active: s.tabs.iter().position(|t| t.id == s.active).unwrap_or(0),
+-        tabs: s.tabs.iter().map(|t| {let mut data=t.data.clone();if data.url==s.home{data.url="velocity:newtab".into();}data}).collect(),
++        tabs: s.tabs.iter().map(|t| {let mut data=t.data.clone();if lite_home::matches(&data.url, &s.home){data.url="velocity:newtab".into();}data}).collect(),
+     }
+ }
+ fn writer(s: &Shell) -> Result<&persistence::Worker, String> {
+@@ -712,9 +714,9 @@ fn refresh_address(s: &State) {
+         let Some(tab) = d.tabs.iter().find(|t| t.id == d.active) else {
+             return;
+         };
+-        let value = if tab.data.url == d.home {
++        let value = if lite_home::matches(&tab.data.url, &d.home) {
+             String::new()
+-        } else if tab.data.url.strip_suffix("&personalize=1") == Some(d.home.as_str()) {
++        } else if tab.data.url.strip_suffix("&personalize=1") == Some(lite_home::variant(&d.home,false).as_str()) {
+             "mayersttly://appearance".into()
+         } else {
+             tab.data.url.clone()
+@@ -1060,7 +1062,12 @@ fn restore_tabs(s: &State, initial: &[SavedTab], selected: usize) {
+ }
+ 
+ fn new_tab(s: &State, data: SavedTab, activate_now: bool) {
++    let lite = {
++        let d = s.borrow();
++        !d.private && d.appearance.lite_home && data.url == d.home
++    };
+     let Some(id) = create_tab_controls(s, data) else { return };
++    if lite { diagnostics::hit::lite_home_newtab_count(); }
+     tabs::normalize(s);
+     {let mut d=s.borrow_mut();d.ui.dirty.layout=true;d.ui.dirty.active_tab=true;d.ui.dirty.mark_tab_changed(id);}
+     if activate_now {
+@@ -1352,6 +1359,7 @@ fn action(s: &State, command: i32) {
+         66..=78 | 6000..=6005=>vault::command(s,command),
+         53=>privacy::open_private(s),
+         54..=64=>privacy::command(s,command),
++        lite_home::TOGGLE=>design::toggle_lite(s),
+         7110=>game_control::toggle(s),
+         7100=>resource_panel::show(s),
+         7101=>resource_panel::close(s),
+@@ -1830,6 +1838,7 @@ wrap_window_delegate! {struct MainWindow{state:State,initial:Vec<SavedTab>,selec
+ pub fn launch() {
+     let profile = profile();
+     let appearance = design::read(&profile);
++    diagnostics::lite_home(appearance.lite_home);
+     let mut home = design::home(&appearance,"google");
+     let saved = fs::metadata(profile.join("session.json"))
+         .ok()

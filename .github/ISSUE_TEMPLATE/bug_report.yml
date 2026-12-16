@@ -1,0 +1,25 @@
+name: Ошибка
+description: Сообщить о воспроизводимой ошибке
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: "Не прикладывайте профили, пароли, cookies и CSV. Для уязвимостей прочитайте SECURITY.md."
+  - type: textarea
+    id: environment
+    attributes:
+      label: Версия Mayersttly и Windows
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Шаги воспроизведения
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Ожидаемое и фактическое поведение
+    validations:
+      required: true

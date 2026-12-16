@@ -1,0 +1,873 @@
+diff --git a/assets/home.js b/assets/home.js
+index efa17cd..1fef8ac 100644
+--- a/assets/home.js
++++ b/assets/home.js
+@@ -1,7 +1,10 @@
+ 'use strict';
+-let gameModeActive=false;
+-window.mayerGameMode=on=>{
+- if(gameModeActive===on)return;
++// Shared motion gate, with a separate polling multiplier for Eco.
++let gameModeActive=false,ecoModeActive=false;
++window.mayerGameMode=(game,eco=false)=>{
++ const on=game||eco;
++ if(gameModeActive===on&&ecoModeActive===eco)return;
++ ecoModeActive=eco;
+  gameModeActive=on;
+  root.classList.toggle('game-mode',on);
+  applyAppearance();
+diff --git a/assets/player.js b/assets/player.js
+index 439bad8..f15ba52 100644
+--- a/assets/player.js
++++ b/assets/player.js
+@@ -4,7 +4,7 @@
+  function read(){try{enabled=JSON.parse(localStorage.getItem(KEY)||'{}').enabled!==false;}catch{enabled=true;}$('player-enabled').checked=enabled;$('music-widget').hidden=!enabled;}
+  const animate=()=>enabled&&!document.hidden&&!gameModeActive&&motionToggle.checked&&!reduced.matches&&prefs.get('personalize')!=='1';
+  function request(action,id=selected){if(typeof window.mayerPlayer==='function')window.mayerPlayer(action,Number(id)||0);}
+- function poll(){clearTimeout(timer);timer=0;if(!enabled||document.hidden||prefs.get('personalize')==='1')return;request('snapshot');timer=setTimeout(poll,(sessions.length?2000:6000)*(gameModeActive?5:1));}
++ function poll(){clearTimeout(timer);timer=0;if(!enabled||document.hidden||prefs.get('personalize')==='1')return;request('snapshot');timer=setTimeout(poll,(sessions.length?2000:6000)*(ecoModeActive?2.5:gameModeActive?5:1));}
+  function time(v){v=Math.max(0,Number(v)||0);return Math.floor(v/60)+':'+String(Math.floor(v%60)).padStart(2,'0');}
+  function render(){
+   const track=sessions.find(s=>s.id===selected)||sessions.find(s=>s.playing)||sessions[0];selected=track?.id||0;
+diff --git a/examples/cefsimple/src/shared/command_palette.rs b/examples/cefsimple/src/shared/command_palette.rs
+index 33c26c7..f659bb3 100644
+--- a/examples/cefsimple/src/shared/command_palette.rs
++++ b/examples/cefsimple/src/shared/command_palette.rs
+@@ -45,7 +45,7 @@ fn draw(ui: &Ui) {
+             if active { "▸" } else { "  " },
+             item.label,
+             if disabled {
+-                "  ·  выключите игровой режим"
++                "  ·  выключите Game / Eco"
+             } else {
+                 ""
+             }
+@@ -141,7 +141,7 @@ fn perform(s: &State, cmd: Command) {
+         let d = s.borrow();
+         if d.window.is_none()
+             || d.closing
+-            || matches!(cmd, Command::Profile(_)) && d.game_mode.enabled
++            || matches!(cmd, Command::Profile(_)) && (d.game_mode.enabled || d.energy.mode.eco())
+         {
+             return;
+         }
+@@ -284,7 +284,7 @@ pub(super) fn open(s: &State) {
+             rows: vec![],
+             footer: None,
+             field: None,
+-            game,
++            game: game || d.energy.mode.eco(),
+             pending: None,
+             closing: false,
+         }))
+diff --git a/examples/cefsimple/src/shared/design.rs b/examples/cefsimple/src/shared/design.rs
+index 6305c1a..969c180 100644
+--- a/examples/cefsimple/src/shared/design.rs
++++ b/examples/cefsimple/src/shared/design.rs
+@@ -161,9 +161,12 @@ pub(super) fn apply_settings(s: &Shell) {
+     if let Some(panel)=&ui.panel { paint(&View::from(panel), &s.appearance); }
+     for (i,b) in ui.nav.iter().enumerate(){button(b,&s.appearance,i==ui.section);icon(s,Slot::Nav(i),b,[I::Palette,I::Tab,I::Search,I::Data,I::Download,I::Info,I::Shield,I::Key][i],i==ui.section,true);let text=CefString::from(&b.text()).to_string();b.set_accessible_name(Some(&CefString::from(format!("{text}{}",if i==ui.section{" · выбрано"}else{""}).as_str())));}
+     for (i,b) in ui.controls.iter().enumerate() {
+-        let selected=match b.id(){28=>!s.appearance.light,29=>s.appearance.light,52=>s.appearance.mascots==0,46..=48=>s.appearance.mascots==(b.id()-45)as u8,49=>s.engine=="google",50=>s.engine=="yandex",31=>s.appearance.decor,lite_home::TOGGLE=>s.appearance.lite_home,_=>false};
++        let selected=match b.id(){28=>!s.appearance.light,29=>s.appearance.light,52=>s.appearance.mascots==0,46..=48=>s.appearance.mascots==(b.id()-45)as u8,49=>s.engine=="google",50=>s.engine=="yandex",31=>s.appearance.decor,power_state::AUTO=>s.profile_settings.auto_eco_on_battery,lite_home::TOGGLE=>s.appearance.lite_home,_=>false};
+         button(b,&s.appearance,selected);
+         let glyph=match b.id(){28|29=>Some(I::Palette),41|4=>Some(I::Tab),49|50=>Some(I::Search),31=>Some(I::Data),_=>None};if let Some(name)=glyph{icon(s,Slot::Setting(i),b,name,selected,true);}
++        if b.id() == power_state::AUTO {
++            label_text(b, if s.profile_settings.auto_eco_on_battery { "☑ Авто Eco на батарее" } else { "☐ Авто Eco на батарее" });
++        }
+         if b.id() == lite_home::TOGGLE {
+             label_text(b, if s.appearance.lite_home { "Lite Home: включён" } else { "Lite Home: выключен" });
+             b.set_tooltip_text(Some(&CefString::from("Применяется к новым вкладкам")));
+@@ -199,6 +202,9 @@ pub(super) fn settings_section(s:&State,section:usize) {
+     settings_label(s,&body,titles[section],true,&mut labels);
+     match section {
+         0=>{
++            if !s.borrow().private {
++                settings_actions(s,&body,&[(power_state::AUTO,"Авто Eco на батарее")],&mut controls);
++            }
+             settings_label(s,&body,"Цветовая тема браузера",false,&mut labels);
+             settings_actions(s,&body,&[(28,"Тёмная тема"),(29,"Светлая тема")],&mut controls);
+             settings_label(s,&body,"Масштаб интерфейса — по настройкам Windows",false,&mut labels);
+diff --git a/examples/cefsimple/src/shared/diagnostics.rs b/examples/cefsimple/src/shared/diagnostics.rs
+index 41382ce..7e7b882 100644
+--- a/examples/cefsimple/src/shared/diagnostics.rs
++++ b/examples/cefsimple/src/shared/diagnostics.rs
+@@ -4,6 +4,35 @@ use std::{
+     time::Instant,
+ };
+ 
++static ECO_WINDOWS: AtomicU64 = AtomicU64::new(0);
++static AUTO_ECO: AtomicBool = AtomicBool::new(false);
++static SUPPLY: AtomicU64 = AtomicU64::new(2);
++static CHARGE: AtomicU64 = AtomicU64::new(255);
++pub(crate) fn power(source:u64, percent:Option<u8>, auto:bool) {
++    if !enabled() { return; }
++    SUPPLY.store(source,Relaxed);
++    CHARGE.store(percent.unwrap_or(255).into(),Relaxed);
++    AUTO_ECO.store(auto,Relaxed);
++}
++pub(crate) fn battery_percent() -> Option<u64> {
++    let n=CHARGE.load(Relaxed);
++    (n<=100).then_some(n)
++}
++pub(crate) fn eco_closed() {
++    let _=ECO_WINDOWS.try_update(Relaxed, Relaxed, |n| n.checked_sub(1));
++}
++pub(crate) fn eco_switch(on:bool, automatic:bool) {
++    if !enabled() { return; }
++    if on {
++        ECO_WINDOWS.fetch_add(1,Relaxed);
++        hit::eco_mode_enable_count();
++        if automatic { hit::eco_mode_auto_enable_count(); }
++        else { hit::eco_mode_manual_enable_count(); }
++    } else {
++        eco_closed();
++        hit::eco_mode_disable_count();
++    }
++}
+ static GAME_WINDOWS: AtomicU64 = AtomicU64::new(0);
+ pub(crate) fn game_closed() {
+     let _ = GAME_WINDOWS.try_update(Relaxed, Relaxed, |n| n.checked_sub(1));
+@@ -64,6 +93,10 @@ macro_rules! counters {
+         }
+         pub fn snapshot() -> Vec<(&'static str, u64)> {
+             let mut data = vec![$((stringify!($name), values::$name.load(Relaxed))),+];
++            data.push(("eco_mode_enabled", u64::from(ECO_WINDOWS.load(Relaxed)>0)));
++            data.push(("auto_eco_setting", u64::from(AUTO_ECO.load(Relaxed))));
++            data.push(("battery_state", if enabled() { SUPPLY.load(Relaxed) } else { 0 }));
++            if let Some(n)=battery_percent() { data.push(("battery_percent",n)); }
+             data.push(("game_mode_enabled", u64::from(GAME_WINDOWS.load(Relaxed) > 0)));
+             data.push(("memory_budget_mb", BUDGET_MB.load(Relaxed)));
+             data.push(("memory_budget_effective_threshold_elevated", BUDGET_ELEVATED.load(Relaxed)));
+@@ -131,6 +164,10 @@ counters!(
+     discard_requested_count,
+     discard_completed_count,
+     discard_failed_count,
++    eco_mode_enable_count,
++    eco_mode_disable_count,
++    eco_mode_auto_enable_count,
++    eco_mode_manual_enable_count,
+     game_mode_enable_count,
+     game_mode_disable_count,
+     game_mode_initial_discards,
+diff --git a/examples/cefsimple/src/shared/game_control.rs b/examples/cefsimple/src/shared/game_control.rs
+index cbdc5b6..58cf2d9 100644
+--- a/examples/cefsimple/src/shared/game_control.rs
++++ b/examples/cefsimple/src/shared/game_control.rs
+@@ -1,5 +1,6 @@
+ use super::*;
+-pub(super) fn send(frame: &Frame, on: bool) {
++use power_state::{Event, Mode};
++pub(super) fn send(frame: &Frame, mode: Mode) {
+     if frame.is_main() == 0
+         || !super::super::media_renderer::trusted(&CefString::from(&frame.url()).to_string())
+     {
+@@ -8,26 +9,64 @@ pub(super) fn send(frame: &Frame, on: bool) {
+     if let Some(mut msg) = process_message_create(Some(&CefString::from("mayer.player.probe"))) {
+         if let Some(a) = msg.argument_list() {
+             a.set_string(0, Some(&CefString::from(&frame.url())));
+-            a.set_string(
+-                1,
+-                Some(&CefString::from(if on { "game-on" } else { "game-off" })),
+-            );
++            a.set_string(1, Some(&CefString::from(mode.message())));
+             a.set_int(2, 0);
+             frame.send_process_message(ProcessId::RENDERER, Some(&mut msg));
+         }
+     }
+ }
+-pub(super) fn toggle(s: &State) {
+-    let (on, ids, views) = {
++pub(super) fn setting(s: &State) {
++    {
++        let mut d = s.borrow_mut();
++        if d.private || d.closing {
++            return;
++        }
++        let mut cfg = d.profile_settings;
++        cfg.auto_eco_on_battery = !cfg.auto_eco_on_battery;
++        if let Err(e) = cfg.save(&d.profile) {
++            d.error = Some(format!("Не удалось сохранить profiles.json: {e}"));
++            return;
++        }
++        d.profile_settings = cfg;
++    }
++    update(s, Event::Setting);
++    invalidate(s, |u| u.theme = true);
++}
++pub(super) fn update(s: &State, event: Event) {
++    let (mode, ids, views) = {
+         let mut d = s.borrow_mut();
+-        if d.closing || d.resource_panel.is_none() {
++        if d.closing || d.window.is_none() {
+             return;
+         }
+-        let on = !d.game_mode.enabled;
+-        let current = d.resource_profile;
+-        let Some(next) = d.game_mode.switch(on, current) else {
++        let auto = d.profile_settings.auto_eco_on_battery;
++        let old = d.energy.mode;
++        let changed = d.energy.update(event, auto);
++        let mode = d.energy.mode;
++        if !d.private {
++            let power = d.energy.power;
++            diagnostics::power(power.source as u64, power.percent, auto);
++        }
++        if !changed {
+             return;
++        }
++        let base = d.profile_settings.active;
++        let next = if old == Mode::Game || mode == Mode::Game {
++            let restored = d.game_mode.switch(mode == Mode::Game, base).unwrap_or(base);
++            if mode.eco() {
++                mode.profile(base)
++            } else {
++                restored
++            }
++        } else {
++            mode.profile(base)
+         };
++        if old.eco() {
++            diagnostics::eco_switch(false, false)
++        }
++        if mode.eco() {
++            diagnostics::eco_switch(true, mode == Mode::Automatic);
++            resource_panel::cancel_profile_for_eco(&mut d);
++        }
+         let Shell {
+             resources,
+             governor,
+@@ -38,11 +77,13 @@ pub(super) fn toggle(s: &State) {
+         if !d.private {
+             diagnostics::profile_active(next as u64);
+         }
++        report_budget(&d);
+         let ids = d
+             .tabs
+             .iter()
+             .filter(|t| {
+-                on && lifecycle_eligible(t, d.active, &d.governor.recent_tabs)
++                mode != Mode::Normal
++                    && lifecycle_eligible(t, d.active, &d.governor.recent_tabs)
+                     && !t.data.url.is_empty()
+                     && t.close_reason.is_none()
+             })
+@@ -53,25 +94,31 @@ pub(super) fn toggle(s: &State) {
+             .iter()
+             .filter_map(|t| t.view.clone())
+             .collect::<Vec<_>>();
+-        (on, ids, views)
++        (mode, ids, views)
+     };
+     for id in ids {
+         let ready = {
+             let mut d = s.borrow_mut();
+-            if d.closing || !d.game_mode.enabled {
++            if d.closing || d.energy.mode != mode {
+                 break;
+             }
+             let check = can_discard(&d, id, false, None).map(|_| ());
+-            d.game_mode.prepare(id, check)
++            if mode == Mode::Game {
++                d.game_mode.prepare(id, check)
++            } else {
++                check.is_ok()
++            }
+         };
+         if ready {
+             let result = request_discard(s, id, false);
+-            s.borrow_mut().game_mode.result(id, result);
++            if mode == Mode::Game {
++                s.borrow_mut().game_mode.result(id, result);
++            }
+         }
+     }
+     for v in views {
+         if let Some(f) = v.browser().and_then(|b| b.main_frame()) {
+-            send(&f, on)
++            send(&f, mode)
+         }
+     }
+     resource_panel::refresh(s);
+diff --git a/examples/cefsimple/src/shared/media_renderer.rs b/examples/cefsimple/src/shared/media_renderer.rs
+index bc857d5..721ca7a 100644
+--- a/examples/cefsimple/src/shared/media_renderer.rs
++++ b/examples/cefsimple/src/shared/media_renderer.rs
+@@ -17,10 +17,10 @@ wrap_v8_handler!{struct PlayerBridge{}impl V8Handler{fn execute(&self,_name:Opti
+ pub fn message(frame:&Frame,source:ProcessId,message:&ProcessMessage)->bool{
+  if super::scroll_renderer::message(frame,source,message){return true}
+  if source!=ProcessId::BROWSER||frame.is_main()==0||CefString::from(&message.name()).to_string()!="mayer.player.probe"{return false}let Some(args)=message.argument_list()else{return true};let expected=CefString::from(&args.string(0)).to_string();let action=CefString::from(&args.string(1)).to_string();let token=args.int(2);let url=CefString::from(&frame.url()).to_string();let mut result=String::new();
+- if expected==url && trusted(&url) && matches!(action.as_str(),"game-on"|"game-off") {
++ if expected==url && trusted(&url) && matches!(action.as_str(),"game-on"|"game-off"|"eco-on") {
+     if let Some(ctx)=frame.v8_context() {
+         if ctx.enter()!=0 {
+-            eval(&ctx, if action=="game-on" {"window.mayerGameMode?.(true)"} else {"window.mayerGameMode?.(false)"});
++            eval(&ctx, if action=="eco-on" {"window.mayerGameMode?.(false,true)"} else if action=="game-on" {"window.mayerGameMode?.(true)"} else {"window.mayerGameMode?.(false)"});
+             ctx.exit();
+         }
+     }
+diff --git a/examples/cefsimple/src/shared/mod.rs b/examples/cefsimple/src/shared/mod.rs
+index cbbb2fc..643dd9d 100644
+--- a/examples/cefsimple/src/shared/mod.rs
++++ b/examples/cefsimple/src/shared/mod.rs
+@@ -14,6 +14,7 @@ pub mod resource_monitor;
+ pub mod resource_governor;
+ mod resource_profiles;
+ mod memory_budget;
++mod power_state;
+ mod tab_lifecycle;
+ mod manual_discard;
+ mod scroll_renderer;
+diff --git a/examples/cefsimple/src/shared/palette_model.rs b/examples/cefsimple/src/shared/palette_model.rs
+index 4a81184..65dd86d 100644
+--- a/examples/cefsimple/src/shared/palette_model.rs
++++ b/examples/cefsimple/src/shared/palette_model.rs
+@@ -73,6 +73,7 @@ pub(super) fn catalog(game: bool, pinned: bool) -> Vec<Entry> {
+         ("Обновить / остановить    F5", "reload stop", Action(3)),
+         ("Полный экран    F11", "fullscreen", Action(12)),
+         ("Бюджет памяти · задать лимит", "set memory budget ram", Action(super::memory_budget::FOCUS)),
++        ("Переключить Eco Mode", "toggle eco mode экономия батарея", Action(super::power_state::TOGGLE)),
+         ("Выход · закрыть окно", "quit exit", Exit),
+     ];
+     list.into_iter()
+@@ -179,7 +180,7 @@ mod tests {
+     }
+     #[test]
+     fn empty() {
+-        assert_eq!(search("  ").len(), 22)
++        assert_eq!(search("  ").len(), 23)
+     }
+     #[test]
+     fn case() {
+@@ -215,7 +216,7 @@ mod tests {
+         for _ in 0..30 {
+             m.key(40);
+         }
+-        assert_eq!(m.visible(15), 15..22);
++        assert_eq!(m.visible(15), 15..23);
+         assert_eq!(m.key(13), Step::Run(Exit))
+     }
+     #[test]
+diff --git a/examples/cefsimple/src/shared/power_state.rs b/examples/cefsimple/src/shared/power_state.rs
+new file mode 100644
+index 0000000..49a91ae
+--- /dev/null
++++ b/examples/cefsimple/src/shared/power_state.rs
+@@ -0,0 +1,311 @@
++//! Windows power snapshots and mutually exclusive temporary modes.
++use super::resource_profiles::Profile;
++pub(crate) const TOGGLE: i32 = 7220;
++pub(crate) const AUTO: i32 = 7221;
++#[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
++#[repr(u64)]
++pub(crate) enum Supply {
++    Ac = 0,
++    Battery = 1,
++    #[default]
++    Unknown = 2,
++    None = 3,
++}
++#[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
++pub(crate) struct Power {
++    pub source: Supply,
++    pub percent: Option<u8>,
++}
++impl Power {
++    pub fn decode(ac: u8, flag: u8, pct: u8) -> Self {
++        let source = if flag != 255 && flag & 128 != 0 {
++            Supply::None
++        } else {
++            match ac {
++                1 => Supply::Ac,
++                0 if flag != 255 => Supply::Battery,
++                _ => Supply::Unknown,
++            }
++        };
++        Self {
++            source,
++            percent: (source != Supply::None && pct <= 100).then_some(pct),
++        }
++    }
++    pub fn label(self) -> String {
++        let name = match self.source {
++            Supply::Ac => "Сеть",
++            Supply::Battery => "Батарея",
++            Supply::Unknown => "Питание н/д",
++            Supply::None => "Без батареи",
++        };
++        self.percent
++            .map_or_else(|| name.into(), |n| format!("{name} {n}%"))
++    }
++}
++#[cfg(windows)]
++pub(crate) fn read() -> Power {
++    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
++    // SYSTEM_POWER_STATUS from the Windows SDK. The workspace enables
++    // LibraryLoader but not Win32_System_Power.
++    #[repr(C)]
++    #[derive(Default)]
++    struct Status {
++        ac: u8,
++        flag: u8,
++        percent: u8,
++        saver: u8,
++        seconds: u32,
++        full: u32,
++    }
++    const _: () = assert!(std::mem::size_of::<Status>() == 12);
++    type Query = unsafe extern "system" fn(*mut Status) -> windows_sys::core::BOOL;
++    static API: std::sync::OnceLock<Option<Query>> = std::sync::OnceLock::new();
++    // SAFETY: kernel32 remains loaded throughout the process. The export
++    // takes one writable SYSTEM_POWER_STATUS and returns BOOL.
++    let Some(query) = API.get_or_init(|| unsafe {
++        let module = GetModuleHandleW(windows_sys::w!("kernel32.dll"));
++        if module.is_null() {
++            return None;
++        }
++        let proc = GetProcAddress(module, c"GetSystemPowerStatus".as_ptr().cast())?;
++        Some(std::mem::transmute::<
++            unsafe extern "system" fn() -> isize,
++            Query,
++        >(proc))
++    }) else {
++        return Power::default();
++    };
++    let mut s = Status::default();
++    // SAFETY: s is writable and lives through this synchronous call.
++    if unsafe { query(&mut s) } == 0 {
++        return Power::default();
++    }
++    Power::decode(s.ac, s.flag, s.percent)
++}
++#[cfg(not(windows))]
++pub(crate) fn read() -> Power {
++    Power::default()
++}
++
++#[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
++pub(crate) enum Mode {
++    #[default]
++    Normal,
++    Game,
++    Manual,
++    Automatic,
++}
++impl Mode {
++    pub fn eco(self) -> bool {
++        matches!(self, Self::Manual | Self::Automatic)
++    }
++    pub fn profile(self, base: Profile) -> Profile {
++        match self {
++            Self::Normal => base,
++            Self::Game => Profile::Game,
++            _ => Profile::Minimal,
++        }
++    }
++    pub fn message(self) -> &'static str {
++        match self {
++            Self::Game => "game-on",
++            Self::Normal => "game-off",
++            _ => "eco-on",
++        }
++    }
++}
++#[derive(Clone, Copy)]
++pub(crate) enum Event {
++    Sample(Power),
++    Setting,
++    ToggleEco,
++    ToggleGame,
++}
++#[derive(Default)]
++pub(crate) struct Energy {
++    pub mode: Mode,
++    pub power: Power,
++    paused: bool,
++}
++impl Energy {
++    pub fn update(&mut self, event: Event, auto: bool) -> bool {
++        use Mode::*;
++        let old = self.mode;
++        match event {
++            Event::ToggleEco => {
++                if old.eco() {
++                    self.mode = Normal;
++                    self.paused =
++                        auto && matches!(self.power.source, Supply::Battery | Supply::Unknown)
++                } else {
++                    self.mode = Manual;
++                    self.paused = false
++                }
++            }
++            Event::ToggleGame if old != Game => self.mode = Game,
++            e => {
++                match e {
++                    Event::Sample(p) => {
++                        self.power = p;
++                        if matches!(p.source, Supply::Ac | Supply::None) {
++                            self.paused = false
++                        }
++                    }
++                    Event::Setting => self.paused = false,
++                    Event::ToggleGame => self.mode = Normal,
++                    _ => unreachable!(),
++                }
++                if self.mode == Automatic
++                    && (!auto || matches!(self.power.source, Supply::Ac | Supply::None))
++                {
++                    self.mode = Normal
++                }
++                if self.mode == Normal
++                    && auto
++                    && !self.paused
++                    && self.power.source == Supply::Battery
++                {
++                    self.mode = Automatic
++                }
++            }
++        }
++        old != self.mode
++    }
++}
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use Event::*;
++    use Mode::*;
++    fn battery() -> Event {
++        Sample(Power::decode(0, 1, 75))
++    }
++    fn ac() -> Event {
++        Sample(Power::decode(1, 8, 90))
++    }
++    #[test]
++    fn detect() {
++        for (a, b, code) in [
++            (0, 1, 1),
++            (1, 8, 0),
++            (255, 255, 2),
++            (1, 128, 3),
++            (0, 255, 2),
++        ] {
++            assert_eq!(Power::decode(a, b, 85).source as u64, code)
++        }
++    }
++    #[test]
++    fn percent() {
++        for n in [0, 1, 100, 101, 255] {
++            assert_eq!(Power::decode(0, 1, n).percent, (n <= 100).then_some(n))
++        }
++        assert_eq!(Power::decode(1, 128, 50).percent, None)
++    }
++    #[test]
++    fn system_probe() {
++        let p = read();
++        println!("Power: {p:?}");
++        assert!(p.percent.is_none_or(|v| v <= 100))
++    }
++    #[test]
++    fn automatic() {
++        let mut e = Energy::default();
++        assert!(e.update(battery(), true));
++        assert_eq!(e.mode, Automatic);
++        assert!(!e.update(battery(), true));
++        assert!(e.update(ac(), true));
++        assert_eq!(e.mode, Normal)
++    }
++    #[test]
++    fn opt_in() {
++        let mut e = Energy::default();
++        assert!(!e.update(battery(), false));
++        assert!(e.update(Setting, true));
++        assert!(e.update(Setting, false));
++        assert_eq!(e.mode, Normal)
++    }
++    #[test]
++    fn manual_ac() {
++        let mut e = Energy::default();
++        e.update(ToggleEco, true);
++        e.update(battery(), true);
++        e.update(ac(), true);
++        assert_eq!(e.mode, Manual)
++    }
++    #[test]
++    fn manual_off() {
++        let mut e = Energy::default();
++        e.update(battery(), true);
++        e.update(ToggleEco, true);
++        e.update(battery(), true);
++        assert_eq!(e.mode, Normal);
++        e.update(ac(), true);
++        e.update(battery(), true);
++        assert_eq!(e.mode, Automatic)
++    }
++    #[test]
++    fn desktop() {
++        let mut e = Energy::default();
++        e.update(Sample(Power::decode(1, 128, 255)), true);
++        assert_eq!(e.mode, Normal);
++        e.update(ToggleEco, true);
++        assert_eq!(e.mode, Manual)
++    }
++    #[test]
++    fn game_priority() {
++        let mut e = Energy::default();
++        e.update(ToggleEco, true);
++        e.update(ToggleGame, true);
++        e.update(battery(), true);
++        assert_eq!(e.mode, Game);
++        e.update(ToggleGame, true);
++        assert_eq!(e.mode, Automatic)
++    }
++    #[test]
++    fn eco_replaces_game() {
++        let mut e = Energy::default();
++        e.update(ToggleGame, false);
++        e.update(ToggleEco, false);
++        assert_eq!(e.mode, Manual);
++        assert_eq!(e.mode.message(), "eco-on");
++        e.update(ToggleEco, false);
++        assert_eq!(e.mode.profile(Profile::Work), Profile::Work)
++    }
++    #[test]
++    fn unknown() {
++        let mut e = Energy::default();
++        e.update(battery(), true);
++        e.update(Sample(Power::default()), true);
++        assert_eq!(e.mode, Automatic)
++    }
++    #[test]
++    fn policy() {
++        use super::super::{
++            memory_budget::Budget, resource_governor::ResourceGovernor,
++            resource_monitor::ResourceMonitor,
++        };
++        let mut m = ResourceMonitor::default();
++        let mut g = ResourceGovernor::default();
++        Manual.profile(Profile::Work).install(&mut m, &mut g);
++        assert_eq!(g.policy.recent_tabs_limit, 1);
++        assert_eq!(m.effective_policy().high_private_bytes, 1_200_000_000);
++        m.set_budget_policy(Budget::parse("1536").unwrap().policy());
++        Automatic.profile(Profile::Work).install(&mut m, &mut g);
++        assert_eq!(m.effective_policy().high_private_bytes, 1_536_000_000)
++    }
++    #[test]
++    fn storage() {
++        use super::super::resource_profiles::ProfileSettings;
++        let mut cfg: ProfileSettings =
++            serde_json::from_str(r#"{"version":1,"active":"work","memory_budget_mb":1536}"#)
++                .unwrap();
++        assert!(!cfg.auto_eco_on_battery);
++        cfg.auto_eco_on_battery = true;
++        let path = std::env::temp_dir().join(format!("mst24-{}", std::process::id()));
++        cfg.save(&path).unwrap();
++        assert_eq!(ProfileSettings::load(&path), cfg);
++        std::fs::remove_dir_all(path).unwrap()
++    }
++}
+diff --git a/examples/cefsimple/src/shared/resource_panel.rs b/examples/cefsimple/src/shared/resource_panel.rs
+index 7a10948..0a47148 100644
+--- a/examples/cefsimple/src/shared/resource_panel.rs
++++ b/examples/cefsimple/src/shared/resource_panel.rs
+@@ -24,6 +24,7 @@ pub(super) struct Dock {
+     budget_apply: LabelButton,
+     budget_status: LabelButton,
+     release: LabelButton,
++    eco: LabelButton,
+     game: LabelButton,
+     profiles: LabelButton,
+     dashboard: ScrollView,
+@@ -232,6 +233,7 @@ pub(super) fn show(s: &State) {
+     panel.add_child_view(Some(&mut View::from(&picker)));
+     root.set_flex_for_view(Some(&mut View::from(&picker)), 1);
+     let game = button(s, &line(&panel, 38), 7110, "Game Mode OFF", true);
++    let eco = button(s, &line(&panel, 38), power_state::TOGGLE, "Eco Mode OFF", true);
+     let footer = line(&panel, 48);
+     let release = button(s, &footer, 7102, "Освободить память", true);
+     let profiles = button(s, &footer, 7103, "Профили ресурсов", true);
+@@ -247,6 +249,7 @@ pub(super) fn show(s: &State) {
+         budget_status,
+         release,
+         profiles,
++        eco,
+         game,
+         dashboard: scroll,
+         picker,
+@@ -330,10 +333,15 @@ pub(super) fn apply_budget(s: &State) {
+     refresh(s);
+ }
+ 
++pub(super) fn cancel_profile_for_eco(d: &mut Shell) {
++    if let Some(p) = d.resource_panel.as_mut() {
++        if p.draft.take().is_some() { p.message = Some("Eco Mode · выбор профиля отменён".into()); }
++    }
++}
+ pub(super) fn choose(s: &State, cmd: i32) {
+     {
+         let mut d = s.borrow_mut();
+-        if d.game_mode.enabled {
++        if d.game_mode.enabled || d.energy.mode.eco() {
+             return;
+         }
+         let current = d.resource_profile;
+@@ -608,9 +616,24 @@ pub(super) fn refresh(s: &State) {
+     design::button(&dock.game, &prefs, on);
+     dock.game
+         .set_enabled((!editing && dock.pending.is_empty()).into());
+-    dock.profiles.set_enabled((!on).into());
++    let (eco, state, supply) = {
++        let d = s.borrow();
++        let mode = d.energy.mode;
++        let state = match mode {
++            power_state::Mode::Manual => "ON",
++            power_state::Mode::Automatic => "ON · авто",
++            _ => "OFF",
++        };
++        (mode.eco(), state, d.energy.power.label())
++    };
++    text(&dock.eco, &format!("Eco Mode {state} · {supply}"));
++    design::button(&dock.eco, &prefs, eco);
++    dock.eco.set_enabled((!editing && dock.pending.is_empty()).into());
++    dock.profiles.set_enabled((!on && !eco).into());
+     dock.profiles.set_tooltip_text(Some(&CefString::from(if on {
+         "Для выбора профиля выключите Game Mode"
++    } else if eco {
++        "Для выбора профиля выключите Eco Mode"
+     } else {
+         "Профили ресурсов"
+     })));
+diff --git a/examples/cefsimple/src/shared/resource_profiles.rs b/examples/cefsimple/src/shared/resource_profiles.rs
+index e1ae213..3265f75 100644
+--- a/examples/cefsimple/src/shared/resource_profiles.rs
++++ b/examples/cefsimple/src/shared/resource_profiles.rs
+@@ -62,12 +62,14 @@ impl Profile {
+ pub(crate) struct ProfileSettings {
+     version: u32,
+     pub active: Profile,
++    #[serde(default)]
++    pub auto_eco_on_battery: bool,
+     #[serde(default, deserialize_with = "super::memory_budget::Budget::deserialize_optional")]
+     pub memory_budget_mb: super::memory_budget::Budget,
+ }
+ impl Default for ProfileSettings {
+     fn default() -> Self {
+-        Self { version: 1, active: Profile::Balanced, memory_budget_mb: Default::default() }
++        Self { version: 1, auto_eco_on_battery: false, active: Profile::Balanced, memory_budget_mb: Default::default() }
+     }
+ }
+ impl ProfileSettings {
+@@ -207,7 +209,7 @@ mod tests {
+         ProfileSettings { active: Profile::Game, ..Default::default() }.save(&d).unwrap();
+         let v: serde_json::Value =
+             serde_json::from_slice(&fs::read(d.join("profiles.json")).unwrap()).unwrap();
+-        assert_eq!(v, serde_json::json!({"version":1,"active":"game","memory_budget_mb":0}));
++        assert_eq!(v, serde_json::json!({"version":1,"active":"game","memory_budget_mb":0,"auto_eco_on_battery":false}));
+         fs::remove_dir_all(d).unwrap();
+     }
+ }
+diff --git a/examples/cefsimple/src/shared/shell.rs b/examples/cefsimple/src/shared/shell.rs
+index f5e3892..55782cd 100644
+--- a/examples/cefsimple/src/shared/shell.rs
++++ b/examples/cefsimple/src/shared/shell.rs
+@@ -120,6 +120,7 @@ use icon_state::{Slot,IconId};
+ #[derive(Default)]
+ pub(super) struct Shell {
+     resources: super::resource_monitor::ResourceMonitor,
++    energy: power_state::Energy,
+     game_mode: game_mode::GameMode,
+     profile_settings: ProfileSettings,
+     budget_exceeded: bool,
+@@ -482,6 +483,7 @@ fn refresh_theme(s: &State) {
+         snapshot.settings_ui = d.settings_ui.clone();
+         snapshot.engine = d.engine.clone();
+         snapshot.appearance = d.appearance.clone();
++        snapshot.profile_settings = d.profile_settings;
+         snapshot.applied_theme = d.applied_theme.clone();
+         snapshot.icon_cache = d.icon_cache.clone();
+         if let Some(t) = d.tabs.iter().find(|t| t.id == d.active) {
+@@ -1364,7 +1366,9 @@ fn action(s: &State, command: i32) {
+         lite_home::TOGGLE=>design::toggle_lite(s),
+         memory_budget::FOCUS => resource_panel::focus_budget(s),
+         memory_budget::APPLY => resource_panel::apply_budget(s),
+-        7110=>{ game_control::toggle(s); report_budget(&s.borrow()); },
++        7110 => game_control::update(s, power_state::Event::ToggleGame),
++        power_state::TOGGLE => game_control::update(s, power_state::Event::ToggleEco),
++        power_state::AUTO => game_control::setting(s),
+         7100=>resource_panel::show(s),
+         7101=>resource_panel::close(s),
+         7103..=7107=>resource_panel::choose(s,command),
+@@ -1569,8 +1573,8 @@ fn on_load_end(&self,browser:Option<&mut Browser>,frame:Option<&mut Frame>,statu
+     let (Some(b),Some(f))=(browser,frame) else{return};
+     if f.is_main()==0{return}
+     scroll::end(&self.state,self.id,b,f,status);
+-    let game = self.state.borrow().game_mode.enabled;
+-    game_control::send(f,game);
++    let mode = self.state.borrow().energy.mode;
++    game_control::send(f,mode);
+     if (200..400).contains(&status){
+         let url=CefString::from(&f.url()).to_string();
+         let bid=b.identifier();
+@@ -1636,6 +1640,7 @@ fn on_before_close(&self,_browser:Option<&mut Browser>){
+ mod auto_discard;
+ use super::resource_profiles::{Profile, ProfileSettings};
+ use super::memory_budget;
++use super::power_state;
+ fn report_budget(d: &Shell) {
+     if !d.private {
+         diagnostics::budget(d.profile_settings.memory_budget_mb.mb(), d.resources.effective_policy());
+@@ -1695,6 +1700,7 @@ wrap_task! {struct ApplySample{state:Weak<RefCell<Shell>>,sample:RefCell<Option<
+ }}}
+ 
+ fn apply_sample(s: &State, mut sample: super::resource_monitor::ResourceSample) {
++    game_control::update(s, power_state::Event::Sample(power_state::read()));
+     let views = {
+         let d = s.borrow();
+         if d.closing || d.window.is_none() || d.governor.worker.is_none() {
+@@ -1847,6 +1853,7 @@ wrap_window_delegate! {struct MainWindow{state:State,initial:Vec<SavedTab>,selec
+             let id=self.state.borrow().active;close_tab(&self.state,id);0
+         }
+         fn on_window_destroyed(&self,_window:Option<&mut Window>){if self.state.borrow().game_mode.enabled { diagnostics::game_closed(); }
++            if self.state.borrow().energy.mode.eco() { diagnostics::eco_closed(); }
+             stop_resources(&self.state);resource_panel::close(&self.state);let ids=self.state.borrow().tabs.iter().map(|t|t.id).collect::<Vec<_>>();for id in ids{site::cancel(&self.state,id);}library::close(&self.state);design::clear_answer(&self.state,false);design::close(&self.state);privacy::close_dialog(&self.state);vault::lock(&self.state);let mut s=self.state.borrow_mut();s.window=None;s.controls.clear();s.bars.clear();s.content=None;s.workspace=None;s.rail=None;s.notice=None;s.address=None;s.context=None;diagnostics::set_lifecycle(s.window_id,None);drop(s);finish_saves(&self.state);privacy::destroyed(&self.state);}
+     }
+ }
+@@ -1903,6 +1910,7 @@ fn open_window(profile:PathBuf,appearance:design::Preferences,engine:String,home
+     let privacy=privacy::read(&profile,private);
+     diagnostics::hit::shell_created_count();
+     let profile_settings = if private { ProfileSettings::default() } else { ProfileSettings::load(&profile) };
++    if !private { diagnostics::power(2,None,profile_settings.auto_eco_on_battery); }
+     let resource_profile = profile_settings.active;
+     let mut resources = Default::default();
+     let mut governor = ResourceGovernor::default();
+@@ -1914,6 +1922,7 @@ fn open_window(profile:PathBuf,appearance:design::Preferences,engine:String,home
+         palette: None,
+         resource_panel: None,
+         resource_events: [None;3],
++        energy: Default::default(),
+         game_mode: Default::default(),
+         resources, resource_profile, profile_settings, budget_exceeded: false,
+         governor,
+diff --git a/examples/cefsimple/src/shared/site.rs b/examples/cefsimple/src/shared/site.rs
+index 4231688..d701dc5 100644
+--- a/examples/cefsimple/src/shared/site.rs
++++ b/examples/cefsimple/src/shared/site.rs
+@@ -338,6 +338,7 @@ wrap_task! {struct SiteCheck{state:State,tick:u32}impl Task{fn execute(&self){
+         counts.insert("media_sessions_count", sessions as u64);
+         counts.insert("media_pending_count", pending as u64);
+         report["diagnostics"] = serde_json::json!(counts);
++        report["diagnostics"]["battery_percent"] = serde_json::json!(diagnostics::battery_percent());
+         report["discard_warnings"] = serde_json::json!(d.tabs.iter().filter_map(|t|{
+             let warnings=scroll::discard_warnings_for(t);
+             (!warnings.is_empty()).then(||(t.id,warnings.iter().map(|w|format!("{w:?}")).collect::<Vec<_>>()))
+diff --git a/examples/cefsimple/src/shared/startup.rs b/examples/cefsimple/src/shared/startup.rs
+index 0377eae..854d53d 100644
+--- a/examples/cefsimple/src/shared/startup.rs
++++ b/examples/cefsimple/src/shared/startup.rs
+@@ -16,6 +16,7 @@ pub fn record(stage: &str) {
+     let mut value=serde_json::json!({"pid":std::process::id(),"stage":stage,"elapsed_ms":start.elapsed().as_secs_f64()*1000.0,"epoch_ms":SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis()});
+     if super::diagnostics::enabled() && matches!(stage, "window_ready" | "shutdown_complete") {
+         value["counters"] = serde_json::json!(super::diagnostics::snapshot().into_iter().collect::<std::collections::BTreeMap<_,_>>());
++        value["counters"]["battery_percent"] = serde_json::json!(super::diagnostics::battery_percent());
+     }
+     if let Ok(mut file)=std::fs::OpenOptions::new().create(true).append(true).open(path){let _=writeln!(file,"{value}");}
+ }

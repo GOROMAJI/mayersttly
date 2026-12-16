@@ -1,0 +1,531 @@
+diff --git a/examples/cefsimple/src/shared/diagnostics.rs b/examples/cefsimple/src/shared/diagnostics.rs
+index b46c9a5..75be7ae 100644
+--- a/examples/cefsimple/src/shared/diagnostics.rs
++++ b/examples/cefsimple/src/shared/diagnostics.rs
+@@ -4,6 +4,10 @@ use std::{
+     time::Instant,
+ };
+ 
++static ACTIVE_PROFILE: AtomicU64 = AtomicU64::new(0);
++pub(crate) fn profile_active(code: u64) {
++    if enabled() { ACTIVE_PROFILE.store(code, Relaxed); }
++}
+ static ENABLED: AtomicBool = AtomicBool::new(false);
+ 
+ pub fn enable() {
+@@ -31,6 +35,7 @@ macro_rules! counters {
+         }
+         pub fn snapshot() -> Vec<(&'static str, u64)> {
+             let mut data = vec![$((stringify!($name), values::$name.load(Relaxed))),+];
++            data.push(("resource_profile_active", ACTIVE_PROFILE.load(Relaxed)));
+             data.extend(lifecycle_snapshot());
+             data.extend(library_metrics());
+             data.push(("governor_recent_tabs_len",RECENT.load(Relaxed)));
+@@ -91,6 +96,9 @@ counters!(
+     discard_requested_count,
+     discard_completed_count,
+     discard_failed_count,
++    resource_profile_change_count,
++    resource_profile_saved_count,
++    resource_profile_load_failed_count,
+     resource_panel_opened_count,
+     resource_panel_refresh_count,
+     resource_panel_manual_release_count,
+diff --git a/examples/cefsimple/src/shared/mod.rs b/examples/cefsimple/src/shared/mod.rs
+index ffd59ae..e877093 100644
+--- a/examples/cefsimple/src/shared/mod.rs
++++ b/examples/cefsimple/src/shared/mod.rs
+@@ -12,6 +12,7 @@ mod diagnostics;
+ #[allow(dead_code)] // History API for the next monitoring consumer.
+ pub mod resource_monitor;
+ pub mod resource_governor;
++mod resource_profiles;
+ mod tab_lifecycle;
+ mod manual_discard;
+ mod scroll_renderer;
+diff --git a/examples/cefsimple/src/shared/resource_governor.rs b/examples/cefsimple/src/shared/resource_governor.rs
+index 4e73ea2..6c27c01 100644
+--- a/examples/cefsimple/src/shared/resource_governor.rs
++++ b/examples/cefsimple/src/shared/resource_governor.rs
+@@ -182,8 +182,16 @@ impl ResourceGovernor {
+         self.activity.retain(|&v| v != id);
+         self.activity.push_back(id);
+     }
++    pub(crate) fn set_recent_limit(&mut self, limit: usize) {
++        self.policy.recent_tabs_limit = limit;
++        self.recent_tabs.limit = limit;
++        self.restore_recent();
++    }
+     pub fn forget(&mut self, id: u64) {
+         self.activity.retain(|&v| v != id);
++        self.restore_recent();
++    }
++    fn restore_recent(&mut self) {
+         let skip = self.activity.len().saturating_sub(self.recent_tabs.limit);
+         self.recent_tabs.order = self.activity.iter().skip(skip).copied().collect();
+     }
+diff --git a/examples/cefsimple/src/shared/resource_monitor.rs b/examples/cefsimple/src/shared/resource_monitor.rs
+index f0eeb37..d26b4ea 100644
+--- a/examples/cefsimple/src/shared/resource_monitor.rs
++++ b/examples/cefsimple/src/shared/resource_monitor.rs
+@@ -73,6 +73,9 @@ pub struct ResourceMonitor {
+     policy: PressurePolicy,
+ }
+ impl ResourceMonitor {
++    pub(crate) fn set_pressure_policy(&mut self, policy: PressurePolicy) {
++        self.policy = policy;
++    }
+     pub fn record(&mut self, sample: ResourceSample) {
+         let mut next = classify(&sample, &self.policy);
+         if next < self.pressure {
+diff --git a/examples/cefsimple/src/shared/resource_panel.rs b/examples/cefsimple/src/shared/resource_panel.rs
+index 1fa7c83..823c064 100644
+--- a/examples/cefsimple/src/shared/resource_panel.rs
++++ b/examples/cefsimple/src/shared/resource_panel.rs
+@@ -21,6 +21,11 @@ pub(super) struct Dock {
+     rows: Shared<Vec<Row>>,
+     release: LabelButton,
+     profiles: LabelButton,
++    dashboard: ScrollView,
++    picker: ScrollView,
++    choices: Shared<Vec<LabelButton>>,
++    draft: Option<Profile>,
++    message: Option<String>,
+     close: LabelButton,
+     pending: Vec<u64>,
+     done: usize,
+@@ -191,10 +196,25 @@ pub(super) fn show(s: &State) {
+     panel.add_child_view(Some(&mut View::from(&scroll)));
+     root.set_flex_for_view(Some(&mut View::from(&scroll)), 1);
+     labels.push(button(s, &line(&panel, 38), 0, "", true));
++    let mut list_size = ListSize::new(Shared::new(Cell::new(376)));
++    let list = panel_create(Some(&mut list_size)).unwrap();
++    list.set_to_box_layout(Some(&box_settings(false)));
++    let mut choices = Vec::new();
++    for (i, profile) in Profile::ALL.into_iter().enumerate() {
++        let option = button(s, &line(&list, 38), 7104 + i as i32, profile.name(), true);
++        option.set_tooltip_text(Some(&CefString::from(profile.description())));
++        choices.push(option);
++        choices.push(button(s, &line(&list, 26), 0, profile.description(), true));
++        choices.push(button(s, &line(&list, 30), 0, &profile.details(), true));
++    }
++    let picker = scroll_view_create(None).unwrap();
++    picker.set_content_view(Some(&mut View::from(&list)));
++    picker.set_visible(0);
++    panel.add_child_view(Some(&mut View::from(&picker)));
++    root.set_flex_for_view(Some(&mut View::from(&picker)), 1);
+     let footer = line(&panel, 48);
+     let release = button(s, &footer, 7102, "Освободить память", true);
+-    let profiles = button(s, &footer, 0, "Профили ресурсов", true);
+-    profiles.set_tooltip_text(Some(&CefString::from("Будет в следующей версии")));
++    let profiles = button(s, &footer, 7103, "Профили ресурсов", true);
+     s.borrow_mut().resource_panel = Some(Dock {
+         panel: panel.clone(),
+         body,
+@@ -203,6 +223,11 @@ pub(super) fn show(s: &State) {
+         rows: Shared::new(rows),
+         release,
+         profiles,
++        dashboard: scroll,
++        picker,
++        choices: Shared::new(choices),
++        draft: None,
++        message: None,
+         close,
+         pending: vec![],
+         done: 0,
+@@ -245,7 +270,65 @@ fn candidates(d: &Shell) -> data::Selection {
+     out
+ }
+ 
++pub(super) fn choose(s: &State, cmd: i32) {
++    {
++        let mut d = s.borrow_mut();
++        let current = d.resource_profile;
++        let Some(p) = d.resource_panel.as_mut() else {
++            return;
++        };
++        p.message = None;
++        match cmd {
++            7103 => {
++                p.draft = if p.draft.is_some() {
++                    None
++                } else {
++                    Some(current)
++                }
++            }
++            7104..=7107 if p.draft.is_some() => p.draft = Some(Profile::ALL[(cmd - 7104) as usize]),
++            7108 => {
++                let Some(next) = p.draft else { return };
++                if !d.private && next.save(&d.profile).is_err() {
++                    d.resource_panel.as_mut().unwrap().message =
++                        Some("Ошибка записи profiles.json".into());
++                } else {
++                    if !d.private {
++                        diagnostics::profile_active(next as u64);
++                        if current != next {
++                            diagnostics::hit::resource_profile_change_count();
++                        }
++                    }
++                    let Shell {
++                        resources,
++                        governor,
++                        ..
++                    } = &mut *d;
++                    next.install(resources, governor);
++                    d.resource_profile = next;
++                    let p = d.resource_panel.as_mut().unwrap();
++                    p.draft = None;
++                    p.message = Some(format!("Применён профиль {}", next.name()));
++                }
++            }
++            _ => return,
++        }
++    }
++    refresh(s);
++}
++
+ pub(super) fn release(s: &State) {
++    if s.borrow()
++        .resource_panel
++        .as_ref()
++        .is_some_and(|p| p.draft.is_some())
++    {
++        choose(s, 7108);
++        return;
++    }
++    if let Some(p) = s.borrow_mut().resource_panel.as_mut() {
++        p.message = None;
++    }
+     {
+         let mut d = s.borrow_mut();
+         if d.closing
+@@ -382,6 +465,18 @@ pub(super) fn refresh(s: &State) {
+                 (t.id, name, mem, label, enabled)
+             })
+             .collect::<Vec<_>>();
++        if p.draft.is_some() {
++            lines[0] = format!("Профили ресурсов · {}", d.resource_profile.name());
++            *lines.last_mut().unwrap() = if d.private {
++                "Интервал 15 с · только для этого окна"
++            } else {
++                "Elevated / High / Critical · интервал 15 с"
++            }
++            .into();
++        }
++        if let Some(msg) = &p.message {
++            *lines.last_mut().unwrap() = msg.clone();
++        }
+         (p.clone(), prefs, lines, color, items)
+     };
+     diagnostics::hit::resource_panel_refresh_count();
+@@ -403,11 +498,48 @@ pub(super) fn refresh(s: &State) {
+             })));
+         }
+     }
++    let editing = dock.draft.is_some();
++    dock.dashboard.set_visible((!editing).into());
++    dock.picker.set_visible(editing.into());
++    if let Some(draft) = dock.draft {
++        for (group, profile) in dock.choices.chunks_exact(3).zip(Profile::ALL) {
++            let selected = draft == profile;
++            for (i, b) in group.iter().enumerate() {
++                design::button(b, &prefs, selected && i == 0);
++                if i > 0 {
++                    b.set_text_color(ButtonState::DISABLED, fg);
++                }
++            }
++            text(
++                &group[0],
++                &format!("{}  {}", if selected { "●" } else { "○" }, profile.name()),
++            );
++        }
++    }
++    text(
++        &dock.release,
++        if editing {
++            "Применить"
++        } else {
++            "Освободить память"
++        },
++    );
++    text(
++        &dock.profiles,
++        if editing {
++            "Отмена"
++        } else {
++            "Профили ресурсов"
++        },
++    );
+     design::button(&dock.release, &prefs, true);
+     dock.release.set_enabled(dock.pending.is_empty().into());
+-    dock.release.set_tooltip_text(Some(&CefString::from(
+-        "Только фоновые вкладки без защиты, кроме недавних и закреплённых",
+-    )));
++    dock.release
++        .set_tooltip_text(Some(&CefString::from(if editing {
++            "Применить выбранный профиль"
++        } else {
++            "Только фоновые вкладки без защиты, кроме недавних и закреплённых"
++        })));
+     design::button(&dock.profiles, &prefs, false);
+     design::button(&dock.close, &prefs, false);
+     dock.height.set(44 + 7 * 36 + 42 * items.len() as i32);
+diff --git a/examples/cefsimple/src/shared/resource_profiles.rs b/examples/cefsimple/src/shared/resource_profiles.rs
+new file mode 100644
+index 0000000..d20eb10
+--- /dev/null
++++ b/examples/cefsimple/src/shared/resource_profiles.rs
+@@ -0,0 +1,205 @@
++use super::{
++    diagnostics,
++    resource_governor::ResourceGovernor,
++    resource_monitor::{PressurePolicy, ResourceMonitor},
++};
++use std::{fs, io, path::Path};
++#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
++#[repr(u64)]
++pub(crate) enum Profile {
++    #[default]
++    Balanced = 0,
++    Minimal = 1,
++    Game = 2,
++    Work = 3,
++}
++impl Profile {
++    pub const ALL: [Self; 4] = [Self::Balanced, Self::Minimal, Self::Game, Self::Work];
++    pub fn name(self) -> &'static str {
++        match self {
++            Self::Balanced => "Balanced",
++            Self::Minimal => "Minimal",
++            Self::Game => "Game",
++            Self::Work => "Work",
++        }
++    }
++    pub fn description(self) -> &'static str {
++        match self {
++            Self::Balanced => "Стандартный режим",
++            Self::Minimal => "Больше свободной памяти",
++            Self::Game => "Для игр, без защиты недавних вкладок",
++            Self::Work => "Для работы с несколькими вкладками",
++        }
++    }
++    // Decimal tenths of a GB, then protected MRU length.
++    fn limits(self) -> ([u64; 3], usize) {
++        match self {
++            Self::Balanced => ([12, 16, 24], 3),
++            Self::Minimal => ([8, 12, 16], 1),
++            Self::Game => ([6, 10, 14], 0),
++            Self::Work => ([15, 20, 30], 5),
++        }
++    }
++    pub fn details(self) -> String {
++        let (limits, n) = self.limits();
++        let [a, b, c] = limits.map(|x| format!("{}.{}", x / 10, x % 10));
++        format!("{a} / {b} / {c} ГБ   ·   недавних {n}")
++    }
++    pub fn install(self, m: &mut ResourceMonitor, g: &mut ResourceGovernor) {
++        let (limits, n) = self.limits();
++        let [e, h, c] = limits.map(|x| x * 100_000_000);
++        m.set_pressure_policy(PressurePolicy {
++            elevated_private_bytes: e,
++            high_private_bytes: h,
++            critical_private_bytes: c,
++        });
++        g.set_recent_limit(n);
++    }
++    pub fn load(dir: &Path) -> Self {
++        let read = || -> io::Result<Self> {
++            let path = dir.join("profiles.json");
++            if fs::metadata(&path)?.len() > 4096 {
++                return Err(io::ErrorKind::InvalidData.into());
++            }
++            let v: serde_json::Value = serde_json::from_slice(&fs::read(path)?)?;
++            if v["version"] == 1 {
++                for p in Self::ALL {
++                    if v["active"] == p.name().to_ascii_lowercase() {
++                        return Ok(p);
++                    }
++                }
++            }
++            Err(io::ErrorKind::InvalidData.into())
++        };
++        match read() {
++            Ok(p) => p,
++            Err(e) => {
++                if e.kind() != io::ErrorKind::NotFound {
++                    diagnostics::hit::resource_profile_load_failed_count();
++                    eprintln!("profiles.json: {:?}, using Balanced", e.kind());
++                }
++                Self::Balanced
++            }
++        }
++    }
++    pub fn save(self, dir: &Path) -> io::Result<()> {
++        fs::create_dir_all(dir)?;
++        let tmp = dir.join("profiles.json.tmp");
++        let bytes = serde_json::to_vec_pretty(
++            &serde_json::json!({"version":1,"active":self.name().to_ascii_lowercase()}),
++        )?;
++        fs::write(&tmp, bytes)?;
++        fs::rename(tmp, dir.join("profiles.json"))?;
++        diagnostics::hit::resource_profile_saved_count();
++        Ok(())
++    }
++}
++#[cfg(test)]
++mod tests {
++    use super::super::resource_monitor::{MemoryPressure::*, ResourceSample};
++    use super::*;
++    fn temp() -> std::path::PathBuf {
++        let dir = std::env::temp_dir().join(format!(
++            "mst18-{}-{}",
++            std::process::id(),
++            std::thread::current().name().unwrap().replace(':', "_")
++        ));
++        fs::create_dir(&dir).unwrap();
++        dir
++    }
++    #[test]
++    fn default_profile() {
++        assert_eq!(Profile::default(), Profile::Balanced)
++    }
++    #[test]
++    fn descriptions() {
++        for p in Profile::ALL {
++            assert!(!p.description().is_empty());
++            assert!(p.details().contains("ГБ"));
++        }
++    }
++    fn check(p: Profile, levels: [u64; 3], n: usize) {
++        let mut m = ResourceMonitor::default();
++        let mut g = ResourceGovernor::default();
++        p.install(&mut m, &mut g);
++        assert_eq!(g.policy.recent_tabs_limit, n);
++        for (v, level) in levels.into_iter().zip([Elevated, High, Critical]) {
++            m.record(ResourceSample {
++                total_private_bytes: v * 100_000_000 - 1,
++                ..Default::default()
++            });
++            assert!(m.latest_pressure() < level);
++            m.record(ResourceSample {
++                total_private_bytes: v * 100_000_000,
++                ..Default::default()
++            });
++            assert_eq!(m.latest_pressure(), level);
++        }
++    }
++    #[test]
++    fn balanced() {
++        check(Profile::Balanced, [12, 16, 24], 3)
++    }
++    #[test]
++    fn minimal() {
++        check(Profile::Minimal, [8, 12, 16], 1)
++    }
++    #[test]
++    fn game() {
++        check(Profile::Game, [6, 10, 14], 0)
++    }
++    #[test]
++    fn work() {
++        check(Profile::Work, [15, 20, 30], 5)
++    }
++    #[test]
++    fn history() {
++        let mut m = ResourceMonitor::default();
++        let mut g = ResourceGovernor::default();
++        for id in 1..=6 {
++            g.touch(id)
++        }
++        Profile::Game.install(&mut m, &mut g);
++        assert!(g.recent_tabs.protected_ids().is_empty());
++        g.touch(2);
++        Profile::Work.install(&mut m, &mut g);
++        assert_eq!(g.recent_tabs.protected_ids(), [3, 4, 5, 6, 2]);
++    }
++    #[test]
++    fn missing() {
++        let d = temp();
++        assert_eq!(Profile::load(&d), Profile::Balanced);
++        fs::remove_dir(d).unwrap();
++    }
++    #[test]
++    fn invalid() {
++        let d = temp();
++        for s in [
++            "{",
++            r#"{"version":2,"active":"game"}"#,
++            r#"{"version":1,"active":"other"}"#,
++        ] {
++            fs::write(d.join("profiles.json"), s).unwrap();
++            assert_eq!(Profile::load(&d), Profile::Balanced);
++        }
++        fs::remove_dir_all(d).unwrap();
++    }
++    #[test]
++    fn roundtrip() {
++        let d = temp();
++        for p in Profile::ALL {
++            p.save(&d).unwrap();
++            assert_eq!(Profile::load(&d), p);
++        }
++        fs::remove_dir_all(d).unwrap();
++    }
++    #[test]
++    fn no_invented_settings() {
++        let d = temp();
++        Profile::Game.save(&d).unwrap();
++        let v: serde_json::Value =
++            serde_json::from_slice(&fs::read(d.join("profiles.json")).unwrap()).unwrap();
++        assert_eq!(v, serde_json::json!({"version":1,"active":"game"}));
++        fs::remove_dir_all(d).unwrap();
++    }
++}
+diff --git a/examples/cefsimple/src/shared/shell.rs b/examples/cefsimple/src/shared/shell.rs
+index eb08086..9ddbe66 100644
+--- a/examples/cefsimple/src/shared/shell.rs
++++ b/examples/cefsimple/src/shared/shell.rs
+@@ -106,6 +106,7 @@ use icon_state::{Slot,IconId};
+ #[derive(Default)]
+ pub(super) struct Shell {
+     resources: super::resource_monitor::ResourceMonitor,
++    resource_profile: Profile,
+     governor: ResourceGovernor,
+     last_auto_discard_at: Option<Instant>,
+     auto_discard_report: auto_discard::AutoDiscardReport,
+@@ -1325,6 +1326,7 @@ fn action(s: &State, command: i32) {
+         54..=64=>privacy::command(s,command),
+         7100=>resource_panel::show(s),
+         7101=>resource_panel::close(s),
++        7103..=7107=>resource_panel::choose(s,command),
+         7102=>resource_panel::release(s),
+         37=>design::menu(s),
+         36=>library::close(s),
+@@ -1589,6 +1591,7 @@ fn on_before_close(&self,_browser:Option<&mut Browser>){
+ }}}
+ #[path="auto_discard.rs"]
+ mod auto_discard;
++use super::resource_profiles::Profile;
+ use super::resource_governor::{GovernorAction, ResourceGovernor};
+ #[cfg(windows)]
+ fn start_resources(s: &State) {
+@@ -1842,11 +1845,16 @@ fn open_window(profile:PathBuf,appearance:design::Preferences,engine:String,home
+     if context.is_none(){return}
+     let privacy=privacy::read(&profile,private);
+     diagnostics::hit::shell_created_count();
++    let resource_profile = if private { Profile::default() } else { Profile::load(&profile) };
++    let mut resources = Default::default();
++    let mut governor = ResourceGovernor::default();
++    resource_profile.install(&mut resources, &mut governor);
++    if !private { diagnostics::profile_active(resource_profile as u64); }
+     let state = Shared::new(RefCell::new(Shell {
+         resource_panel: None,
+         resource_events: [None;3],
+-        resources: Default::default(),
+-        governor: Default::default(),
++        resources, resource_profile,
++        governor,
+         last_auto_discard_at: None,
+         auto_discard_report: Default::default(),
+         vault:vault::Vault::default(),media:media::Media::default(),private,context,window_id:privacy::next_id(),privacy,
