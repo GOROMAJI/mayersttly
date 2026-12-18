@@ -20,3 +20,5 @@ nav a:hover{transform:translateY(-2px);border-color:var(--accent)}
 @media(prefers-reduced-transparency:reduce){form,nav a,.appearance{backdrop-filter:none;background:var(--surface)}}
 @media(prefers-reduced-motion:reduce){form,nav a,.appearance{backdrop-filter:none}nav a:hover{transform:none}}
 .mascots-none .actor,.mascots-her .actor-him,.mascots-him .actor-her{display:none}
+
+select#engine{cursor:pointer;background:var(--surface,var(--bg));color:var(--fg,inherit);padding:7px 5px;border:1px solid var(--border,var(--line,transparent));border-radius:8px;font:13px "Segoe UI",sans-serif;max-width:36%}

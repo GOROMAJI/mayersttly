@@ -74,6 +74,8 @@ pub fn run_main(main_args: &MainArgs, cmd_line: &CommandLine, sandbox_info: *mut
     if let Err(e)=security::validate_profile(&profile,&exe_dir){security::fail(&e);}
     if let Err(e)=security::preflight(&exe_dir){security::fail(&e);}
     startup::record("preflight_complete");
+    let _=resource_profiles::engine_flags::START.set(resource_profiles::ProfileSettings::load(&profile));
+    shell::proxy_ui::prepare(&profile);
     let settings = Settings {
         no_sandbox: 0,
         root_cache_path: CefString::from(profile.to_string_lossy().as_ref()),

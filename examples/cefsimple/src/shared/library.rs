@@ -41,6 +41,7 @@ pub(super) struct Library {
     controls: Vec<LabelButton>,
     rows: Vec<(LabelButton, LabelButton)>,
     mode: i32,
+    last_download_click: Option<(String, Instant)>,
     page: usize,
     download_tabs: HashMap<u32,u64>,
     callbacks: HashMap<u32, DownloadItemCallback>,
@@ -86,9 +87,37 @@ fn selected(s: &Shell) -> Option<Entry> {
         visited: now(),
     })
 }
+pub(super) fn toggle_close(s: &State, id: i32) -> bool {
+    let should_close = {
+        let d = s.borrow();
+        let l = &d.library;
+        library_actions::close_on_click(l.panel.is_some(), l.mode, id)
+    };
+    if should_close { close(s); }
+    should_close
+}
+
+fn open_download(s: &State, row: usize) {
+    let (path, caption, second) = {
+        let mut d = s.borrow_mut();
+        let l = &mut d.library;
+        let Some(v) = indices(l).get(row).and_then(|i| l.data.downloads.get(*i)) else { return };
+        if v.status != "Готово" { return; }
+        let path = v.path.clone();
+        let second = l.last_download_click.take().is_some_and(|(prev,t)|
+            prev == path && t.elapsed().as_millis() <= 650);
+        if !second { l.last_download_click = Some((path.clone(), Instant::now())); }
+        (path, l.caption.clone(), second)
+    };
+    let msg = if second { library_actions::open(&path, library_actions::launch) }
+              else { "Двойной щелчок по имени откроет файл" };
+    if let Some(b) = caption { label_text(&b, msg); }
+}
+
 pub(super) fn command(s: &State, c: i32) {
     match c {
         20..=22 => {
+            s.borrow_mut().library.last_download_click = None;
             s.borrow_mut().library.mode = c;
             s.borrow_mut().library.filter.clear();
             if let Some(q)=s.borrow().library.query.clone(){diagnostics::hit::cef_set_text_count();q.set_text(Some(&CefString::from("")));}
@@ -133,6 +162,10 @@ pub(super) fn command(s: &State, c: i32) {
             let d = s.borrow();
             let l = &d.library;
             let i = l.page * 20 + (c - 3000) as usize;
+            if l.mode == 22 {
+                drop(d);
+                return open_download(s, i);
+            }
             let e=indices(l).get(i).and_then(|n|match l.mode{20=>l.data.history.get(*n),21=>l.data.bookmarks.get(*n),_=>None}).cloned();
             drop(d);
             if let Some(e) = e {
@@ -168,10 +201,10 @@ pub(super) fn update(s: &State) {
     let l = &d.library;
     let Some(w)=&l.panel else{return};
     let matched=indices(l);let match_count=matched.len();
-    design::paint(&View::from(w),&d.appearance);
+    design::paint(&View::from(w),&d.appearance);design::panel(&View::from(w),&d.appearance);
     for (i,b) in l.controls.iter().enumerate(){design::button(b,&d.appearance,i<3&&l.mode==20+i as i32);if i<3{design::library_icon(&d,icon_state::Slot::Header(i),b,[icon_state::IconId::History,icon_state::IconId::Bookmark,icon_state::IconId::Download][i],l.mode==20+i as i32);}}
-    if let Some(h)=&l.heading{h.set_font_list(Some(&CefString::from("Segoe UI, 22px")));h.set_enabled_text_colors(design::colors(&d.appearance).1);label_text(h,match l.mode{21=>"Сохранённое",22=>"Твои загрузки",_=>"Твоя история"});}
-    if let Some(c)=&l.caption{c.set_font_list(Some(&CefString::from("Segoe UI, 12px")));c.set_enabled_text_colors(if d.appearance.light{0xff756a75}else{0xffa99baa});label_text(c,&format!("{} записей  ·  Страница {} / {}",match_count,l.page+1,match_count.div_ceil(20).max(1)));}
+    if let Some(h)=&l.heading{h.set_font_list(Some(&CefString::from(if d.appearance.theme.pixel(){d.appearance.theme.font()}else{"Segoe UI, 22px"})));h.set_enabled_text_colors(design::colors(&d.appearance).1);label_text(h,match l.mode{21=>"Сохранённое",22=>"Твои загрузки",_=>"Твоя история"});}
+    if let Some(c)=&l.caption{c.set_font_list(Some(&CefString::from(if d.appearance.theme.pixel(){d.appearance.theme.font()}else{"Segoe UI, 12px"})));c.set_enabled_text_colors(d.appearance.theme.muted());label_text(c,&format!("{} записей  ·  Страница {} / {}",match_count,l.page+1,match_count.div_ceil(20).max(1)));}
     for (b,r) in &l.rows{design::button(b,&d.appearance,false);design::button(r,&d.appearance,false);}
     if let Some(empty)=&l.empty{empty.set_visible((match_count==0).into());design::button(empty,&d.appearance,false);label_text(empty,if !l.filter.is_empty(){"Ничего не найдено"}else{match l.mode{21=>"Закладок пока нет",22=>"Загрузок пока нет",_=>"История пока пуста"}});}
     if l.controls.len() >= 6 {
@@ -181,7 +214,7 @@ pub(super) fn update(s: &State) {
     }
     for (row, (button, remove)) in l.rows.iter().enumerate() {
         button.set_horizontal_alignment(HorizontalAlignment::LEFT);
-        button.set_font_list(Some(&CefString::from("Segoe UI, 14px")));
+        button.set_font_list(Some(&CefString::from(if d.appearance.theme.pixel(){d.appearance.theme.font()}else{"Segoe UI, 14px"})));
         button.set_background_color(design::colors(&d.appearance).2);
         design::library_icon(&d,icon_state::Slot::Row(row),button,if l.mode==22{icon_state::IconId::Download}else{icon_state::IconId::Tab},false);
         button.set_background_color(design::colors(&d.appearance).2);
@@ -211,11 +244,12 @@ pub(super) fn update(s: &State) {
             e.map(|e| format!("{} — {}", e.title, e.url))
         };
         if let Some(row)=button.parent_view().and_then(|p|p.parent_view()){row.set_visible(text.is_some().into());}button.set_visible(text.is_some().into());if let Some(detail)=l.details.get(row){detail.set_visible(text.is_some().into());}
-        button.set_enabled((l.mode != 22).into());
+        button.set_enabled((l.mode != 22 || index.and_then(|n| l.data.downloads.get(n))
+            .is_some_and(|v| v.status == "Готово")).into());
         if let Some(t) = text {
             let title=if l.mode==22{index.and_then(|n|l.data.downloads.get(n)).map(|v|v.name.as_str()).unwrap_or("")}else{index.and_then(|n|if l.mode==21{l.data.bookmarks.get(n)}else{l.data.history.get(n)}).map(|v|v.title.as_str()).unwrap_or("")};
             diagnostics::hit::cef_set_text_count();button.set_text(Some(&CefString::from(title)));
-            if let Some(detail)=l.details.get(row){let subtitle=if l.mode==22{index.and_then(|n|l.data.downloads.get(n)).map(|v|format!("{} · {:.1} МБ",v.status,v.received as f64/1048576.)).unwrap_or_default()}else{index.and_then(|n|if l.mode==21{l.data.bookmarks.get(n)}else{l.data.history.get(n)}).map(|v|url::Url::parse(&v.url).ok().and_then(|u|u.host_str().map(str::to_owned)).unwrap_or_default()).unwrap_or_default()};label_text(detail,&subtitle);detail.set_horizontal_alignment(HorizontalAlignment::LEFT);detail.set_font_list(Some(&CefString::from("Segoe UI, 11px")));detail.set_enabled_text_colors(if d.appearance.light{0xff756a75}else{0xffa99baa});detail.set_background_color(design::colors(&d.appearance).2);}
+            if let Some(detail)=l.details.get(row){let subtitle=if l.mode==22{index.and_then(|n|l.data.downloads.get(n)).map(|v|format!("{} · {:.1} МБ",if v.status=="Готово"{"Двойной клик · открыть"}else{&v.status},v.received as f64/1048576.)).unwrap_or_default()}else{index.and_then(|n|if l.mode==21{l.data.bookmarks.get(n)}else{l.data.history.get(n)}).map(|v|url::Url::parse(&v.url).ok().and_then(|u|u.host_str().map(str::to_owned)).unwrap_or_default()).unwrap_or_default()};label_text(detail,&subtitle);detail.set_horizontal_alignment(HorizontalAlignment::LEFT);detail.set_font_list(Some(&CefString::from(if d.appearance.theme.pixel(){d.appearance.theme.font()}else{"Segoe UI, 11px"})));detail.set_enabled_text_colors(d.appearance.theme.muted());detail.set_background_color(design::colors(&d.appearance).2);}
 
             button.set_tooltip_text(Some(&CefString::from(t.as_str())));
         }
@@ -233,14 +267,14 @@ pub(super) fn update(s: &State) {
 }
 wrap_panel_delegate!{struct LibraryBody{state:State}impl ViewDelegate{fn preferred_size(&self,_v:Option<&mut View>)->Size{let d=self.state.borrow();let fill=d.library.scroll.as_ref().map(|v|v.bounds().height).unwrap_or(0);Size{width:368,height:(count(&d.library).min(20) as i32*68).max(64).max(fill)}}}impl PanelDelegate{}}
 wrap_panel_delegate!{struct DockPanel{state:State}impl ViewDelegate{fn preferred_size(&self,_v:Option<&mut View>)->Size{Size{width:392,height:self.state.borrow().workspace.as_ref().map(|p|p.bounds().height).unwrap_or(600).max(1)}}fn minimum_size(&self,_v:Option<&mut View>)->Size{Size{width:392,height:1}}fn maximum_size(&self,_v:Option<&mut View>)->Size{Size{width:392,height:0}}}impl PanelDelegate{}}
-pub(super) fn show(s:&State){resource_panel::close(s);if s.borrow().library.panel.is_some(){update(s);if let Some(q)=s.borrow().library.query.clone(){q.request_focus();}return}let Some(host)=s.borrow().workspace.clone()else{return};let mut delegate=DockPanel::new(s.clone());let panel=panel_create(Some(&mut delegate)).unwrap();let mut config=box_settings(false);config.inside_border_insets=Insets{top:12,left:12,right:12,bottom:12};config.between_child_spacing=8;let root=panel.set_to_box_layout(Some(&config)).unwrap();
+pub(super) fn show(s:&State){resource_panel::close(s);if s.borrow().library.panel.is_some(){update(s);if let Some(q)=s.borrow().library.query.clone(){q.request_focus();}return}let Some(host)=s.borrow().workspace.clone()else{return};let mut delegate=DockPanel::new(s.clone());let frame=panel_create(Some(&mut delegate)).unwrap();let panel=design::inner(&frame);let mut config=box_settings(false);config.inside_border_insets=Insets{top:12,left:12,right:12,bottom:12};config.between_child_spacing=8;let root=panel.set_to_box_layout(Some(&config)).unwrap();
 let hero=make_bar(42);let mut delegate=Control::new(s.clone(),0);let heading=label_button_create(Some(&mut delegate),Some(&CefString::from("Твоя история"))).unwrap();heading.set_enabled(0);heading.set_horizontal_alignment(HorizontalAlignment::LEFT);hero.add_child_view(Some(&mut View::from(&heading)));if let Some(l)=hero.get_layout().and_then(|l|l.as_box_layout()){l.set_flex_for_view(Some(&mut View::from(&heading)),1);}panel.add_child_view(Some(&mut View::from(&hero)));s.borrow_mut().library.heading=Some(heading);
 let mut delegate=Control::new(s.clone(),0);let caption=label_button_create(Some(&mut delegate),None).unwrap();caption.set_enabled(0);caption.set_horizontal_alignment(HorizontalAlignment::LEFT);let subtitle=make_bar(26);subtitle.add_child_view(Some(&mut View::from(&caption)));if let Some(l)=subtitle.get_layout().and_then(|l|l.as_box_layout()){l.set_flex_for_view(Some(&mut View::from(&caption)),1);}panel.add_child_view(Some(&mut View::from(&subtitle)));s.borrow_mut().library.caption=Some(caption);
 let header=make_bar(42);for(c,t)in [(20,"История"),(21,"Закладки"),(22,"Загрузки")]{let mut d=Control::new(s.clone(),c);let b=label_button_create(Some(&mut d),Some(&CefString::from(t))).unwrap();b.set_minimum_size(Some(&Size{width:104,height:36}));b.set_tooltip_text(Some(&CefString::from(t)));header.add_child_view(Some(&mut View::from(&b)));s.borrow_mut().library.controls.push(b);}let mut d=Control::new(s.clone(),36);let close=label_button_create(Some(&mut d),Some(&CefString::from("×"))).unwrap();close.set_maximum_size(Some(&Size{width:24,height:30}));close.set_tooltip_text(Some(&CefString::from("Закрыть панель")));close.set_accessible_name(Some(&CefString::from("Закрыть панель")));header.add_child_view(Some(&mut View::from(&close)));panel.add_child_view(Some(&mut View::from(&header)));
 let actions=make_bar(42);for(c,t)in [(24,"Очистить историю"),(25,"←"),(26,"→")]{let mut d=Control::new(s.clone(),c);let b=label_button_create(Some(&mut d),Some(&CefString::from(t))).unwrap();b.set_accessible_name(Some(&CefString::from(match c{25=>"Предыдущая страница",26=>"Следующая страница",_=>"Очистить историю"})));actions.add_child_view(Some(&mut View::from(&b)));s.borrow_mut().library.controls.push(b);}panel.add_child_view(Some(&mut View::from(&actions)));
 let mut filter_delegate=Filter::new(s.clone());let query=textfield_create(Some(&mut filter_delegate)).unwrap();query.set_id(900);query.set_accessible_name(Some(&CefString::from("Поиск в боковой панели")));query.set_placeholder_text(Some(&CefString::from("Поиск в списке")));let search=make_bar(42);search.add_child_view(Some(&mut View::from(&query)));if let Some(l)=search.get_layout().and_then(|l|l.as_box_layout()){l.set_flex_for_view(Some(&mut View::from(&query)),1);}panel.add_child_view(Some(&mut View::from(&search)));s.borrow_mut().library.query=Some(query.clone());
-let mut body_delegate=LibraryBody::new(s.clone());let body=panel_create(Some(&mut body_delegate)).unwrap();body.set_to_box_layout(Some(&box_settings(false)));body.set_background_color(design::colors(&s.borrow().appearance).0);let mut empty_delegate=Control::new(s.clone(),0);let empty=label_button_create(Some(&mut empty_delegate),Some(&CefString::from("История пока пуста"))).unwrap();empty.set_enabled(0);body.add_child_view(Some(&mut View::from(&empty)));s.borrow_mut().library.empty=Some(empty);for i in 0..20{let row=make_bar(68);let card=make_bar(60);card.set_to_box_layout(Some(&box_settings(false)));let mut d=Control::new(s.clone(),3000+i);let b=label_button_create(Some(&mut d),None).unwrap();let mut d=Control::new(s.clone(),4000+i);let remove=label_button_create(Some(&mut d),None).unwrap();card.add_child_view(Some(&mut View::from(&b)));let mut delegate=Control::new(s.clone(),0);let detail=label_button_create(Some(&mut delegate),None).unwrap();detail.set_enabled(0);card.add_child_view(Some(&mut View::from(&detail)));s.borrow_mut().library.details.push(detail);row.add_child_view(Some(&mut View::from(&card)));row.add_child_view(Some(&mut View::from(&remove)));if let Some(l)=row.get_layout().and_then(|l|l.as_box_layout()){l.set_flex_for_view(Some(&mut View::from(&card)),1);}body.add_child_view(Some(&mut View::from(&row)));s.borrow_mut().library.rows.push((b,remove));}let scroll=scroll_view_create(None).unwrap();s.borrow_mut().library.scroll=Some(scroll.clone());scroll.set_content_view(Some(&mut View::from(&body)));panel.add_child_view(Some(&mut View::from(&scroll)));root.set_flex_for_view(Some(&mut View::from(&scroll)),1);s.borrow_mut().library.controls.push(close);s.borrow_mut().library.panel=Some(panel.clone());host.add_child_view(Some(&mut View::from(&panel)));update(s);layout(s);adapt(s);query.request_focus();}
-pub(super) fn close(s:&State){let(host,panel,overlay)={let mut d=s.borrow_mut();let p=d.library.panel.take();let o=d.library.overlay.take();d.icon_cache.forget_group(|k|matches!(k,icon_state::Slot::Header(_)|icon_state::Slot::Row(_)));d.library.controls.clear();d.library.rows.clear();d.library.empty=None;d.library.heading=None;d.library.caption=None;d.library.details.clear();d.library.scroll=None;d.library.query=None;d.library.filter.clear();(d.workspace.clone(),p,o)};if let Some(o)=overlay{o.destroy();}else if let(Some(host),Some(panel))=(host,panel){host.remove_child_view(Some(&mut View::from(&panel)));}layout(s);focus_current(s);}
+let mut body_delegate=LibraryBody::new(s.clone());let body=panel_create(Some(&mut body_delegate)).unwrap();body.set_to_box_layout(Some(&box_settings(false)));body.set_background_color(design::colors(&s.borrow().appearance).0);let mut empty_delegate=Control::new(s.clone(),0);let empty=label_button_create(Some(&mut empty_delegate),Some(&CefString::from("История пока пуста"))).unwrap();empty.set_enabled(0);body.add_child_view(Some(&mut View::from(&empty)));s.borrow_mut().library.empty=Some(empty);for i in 0..20{let row=make_bar(68);let card=make_bar(60);card.set_to_box_layout(Some(&box_settings(false)));let mut d=Control::new(s.clone(),3000+i);let b=label_button_create(Some(&mut d),None).unwrap();let mut d=Control::new(s.clone(),4000+i);let remove=label_button_create(Some(&mut d),None).unwrap();card.add_child_view(Some(&mut View::from(&b)));let mut delegate=Control::new(s.clone(),0);let detail=label_button_create(Some(&mut delegate),None).unwrap();detail.set_enabled(0);card.add_child_view(Some(&mut View::from(&detail)));s.borrow_mut().library.details.push(detail);row.add_child_view(Some(&mut View::from(&card)));row.add_child_view(Some(&mut View::from(&remove)));if let Some(l)=row.get_layout().and_then(|l|l.as_box_layout()){l.set_flex_for_view(Some(&mut View::from(&card)),1);}body.add_child_view(Some(&mut View::from(&row)));s.borrow_mut().library.rows.push((b,remove));}let scroll=scroll_view_create(None).unwrap();s.borrow_mut().library.scroll=Some(scroll.clone());scroll.set_content_view(Some(&mut View::from(&body)));panel.add_child_view(Some(&mut View::from(&scroll)));root.set_flex_for_view(Some(&mut View::from(&scroll)),1);s.borrow_mut().library.controls.push(close);s.borrow_mut().library.panel=Some(frame.clone());host.add_child_view(Some(&mut View::from(&frame)));update(s);layout(s);adapt(s);query.request_focus();}
+pub(super) fn close(s:&State){let(host,panel,overlay)={let mut d=s.borrow_mut();d.library.last_download_click=None;let p=d.library.panel.take();let o=d.library.overlay.take();d.icon_cache.forget_group(|k|matches!(k,icon_state::Slot::Header(_)|icon_state::Slot::Row(_)));d.library.controls.clear();d.library.rows.clear();d.library.empty=None;d.library.heading=None;d.library.caption=None;d.library.details.clear();d.library.scroll=None;d.library.query=None;d.library.filter.clear();(d.workspace.clone(),p,o)};if let Some(o)=overlay{o.destroy();}else if let(Some(host),Some(panel))=(host,panel){host.remove_child_view(Some(&mut View::from(&panel)));}layout(s);focus_current(s);}
 pub(super) fn bookmarked(s: &Shell) -> bool {
     selected(s)
         .map(|e| s.library.data.bookmarks.lookup(&e.url).is_some())

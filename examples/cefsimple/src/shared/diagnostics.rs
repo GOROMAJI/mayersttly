@@ -182,10 +182,19 @@ counters!(
     memory_budget_exceeded_count,
     lite_home_newtab_count,
     lite_home_toggle_count,
+    media_diagnostics_opened_count,
+    eme_errors_count,
+    theme_change_count,
+    search_engine_change_count,
+    resource_panel_drag_start_count,
+    resource_panel_drag_complete_count,
+    resource_panel_drag_cancel_count,
     command_palette_opened_count,
     command_palette_command_executed_count,
     command_palette_filter_count,
     sleeping_tabs_indicator_refresh_count,
+    indicator_shown_count,
+    indicator_click_count,
     resource_panel_opened_count,
     resource_panel_refresh_count,
     resource_panel_manual_release_count,
@@ -289,3 +298,15 @@ pub fn publish_groups(out: &mut serde_json::Value, custom: usize, active: Option
     out["tab_groups_count"] = serde_json::json!(custom + 1);
     out["tab_group_active"] = serde_json::json!(active.unwrap_or("default"));
 }
+
+pub fn publish_theme(out:&mut serde_json::Value,name:&str,accent:&str,pixel:bool){
+ out["theme_active"]=name.into();
+ out["theme_custom_accent"]=accent.into();
+ out["render_style_active"]=if pixel{"PixelArt"}else{"Smooth"}.into();
+}
+
+pub(crate) fn engine(out:&mut serde_json::Value,pending:super::resource_profiles::ProfileSettings){
+    super::resource_profiles::engine_flags::active().publish(out,pending);
+}
+
+#[path="media_probe.rs"] pub(crate) mod media_probe;

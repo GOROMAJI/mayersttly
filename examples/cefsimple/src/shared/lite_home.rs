@@ -1,9 +1,16 @@
+#[path="proxy_config.rs"] pub(super) mod proxy_config;
+#[path="theme.rs"] pub(super) mod theme;
 use serde::{Deserialize, Serialize};
 use std::{fs, io, path::Path};
 pub(super) const TOGGLE: i32 = 7200;
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub(super) struct Preferences {
+    #[serde(default)] pub theme: theme::Theme,
+    #[serde(default,deserialize_with="proxy_config::deserialize")]
+    pub proxy:proxy_config::ProxyConfig,
+    #[serde(default,skip_serializing_if="String::is_empty")] pub zapret_strategy: String,
+    #[serde(default,skip_serializing_if="std::ops::Not::not")] pub zapret_enabled: bool,
     pub light: bool,
     pub mascots: u8,
     pub decor: bool,
@@ -13,6 +20,10 @@ pub(super) struct Preferences {
 impl Default for Preferences {
     fn default() -> Self {
         Self {
+            theme: Default::default(),
+            proxy:Default::default(),
+            zapret_strategy: String::new(),
+            zapret_enabled: false,
             light: false,
             mascots: 0,
             decor: true,
@@ -22,12 +33,14 @@ impl Default for Preferences {
 }
 pub(super) fn read(profile: &Path) -> Preferences {
     let file = profile.join("appearance.json");
-    fs::metadata(&file)
+    let mut prefs:Preferences=fs::metadata(&file)
         .ok()
         .filter(|m| m.len() < 4096)
         .and_then(|_| fs::read(file).ok())
         .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    prefs.theme.resolve();
+    prefs
 }
 pub(super) fn save(profile: &Path, p: &Preferences) -> io::Result<()> {
     fs::create_dir_all(profile)?;
@@ -126,7 +139,7 @@ mod tests {
         p.lite_home = true;
         assert_eq!(
             serde_json::to_value(p).unwrap(),
-            serde_json::json!({"light":true,"mascots":2,"decor":false,"lite_home":true})
+            serde_json::json!({"light":true,"mascots":2,"decor":false,"lite_home":true,"theme":theme::Theme::default(),"proxy":proxy_config::ProxyConfig::default()})
         )
     }
     #[test]
@@ -170,4 +183,16 @@ mod tests {
         assert_eq!(m.hits.len(), 1);
         assert_eq!(m.key(13), Step::Run(Command::Action(TOGGLE)))
     }
+}
+
+#[cfg(test)]
+mod home_search_tests{
+    const FULL:&str=include_str!("../../../../assets/home.html");
+    const LITE:&str=include_str!("../../../../assets/home-lite.html");
+    fn order(html:&str){let select=html.split("<select id=\"engine\"").nth(1).unwrap().split("</select>").next().unwrap();let ids:Vec<_>=select.split("option value=\"").skip(1).map(|s|s.split('"').next().unwrap()).collect();assert_eq!(ids,["google","yandex","duckduckgo"]);}
+    #[test]fn full_order(){order(FULL)}
+    #[test]fn lite_order(){order(LITE)}
+    #[test]fn ddg_forms(){for html in [FULL,LITE]{assert!(html.split("form-action").nth(1).unwrap().split('"').next().unwrap().contains("https://duckduckgo.com"))}}
+    #[test]fn ddg_config(){for lite in [true,false]{let p=super::Preferences{lite_home:lite,..Default::default()};assert!(super::home(&p,"duckduckgo").contains("engine=duckduckgo"))}}
+    #[test]fn previous_settings(){let p:super::Preferences=serde_json::from_str("{}").unwrap();assert!(!p.zapret_enabled);assert!(p.zapret_strategy.is_empty())}
 }

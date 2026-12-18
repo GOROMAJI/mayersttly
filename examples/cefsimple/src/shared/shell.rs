@@ -27,6 +27,8 @@ use std::{
 mod persistence;
 #[path = "library.rs"]
 mod library;
+#[path="library_actions.rs"]
+mod library_actions;
 #[path="resource_panel_data.rs"]
 mod resource_panel_data;
 #[path="resource_panel.rs"]
@@ -37,6 +39,11 @@ mod sleeping_tabs;
 mod palette_model;
 #[path="lite_home.rs"]
 mod lite_home;
+#[path="zapret.rs"] mod zapret;
+#[path="zapret_ui.rs"] mod zapret_ui;
+#[path="proxy_ui.rs"] pub(super) mod proxy_ui;
+use lite_home::theme;
+#[path="theme_ui.rs"] mod theme_ui;
 #[path="command_palette.rs"]
 mod command_palette;
 #[path="game_control.rs"]
@@ -105,6 +112,8 @@ fn sync_lifecycle(d:&Shell){
 }
 #[path="ui_dirty.rs"]
 mod ui_dirty;
+use diagnostics::media_probe;
+#[path="media_diagnostics.rs"] mod media_diagnostics;
 use ui_dirty::UiDirty;
 use icon_state::{Slot,IconId};
 #[derive(Default)]
@@ -119,6 +128,7 @@ pub(super) struct Shell {
     last_auto_discard_at: Option<Instant>,
     auto_discard_report: auto_discard::AutoDiscardReport,
     vault: vault::Vault,
+    probe:media_probe::Probe,
     media: media::Media,
     private: bool,
     context: Option<RequestContext>,
@@ -128,7 +138,7 @@ pub(super) struct Shell {
     appearance: design::Preferences,
     ui: ui_dirty::Queue,
     icon_cache: Shared<icon_state::IconCache>,
-    applied_theme:Shared<std::cell::Cell<Option<bool>>>,
+    applied_theme:Shared<RefCell<Option<theme::Theme>>>,
     menu_open:std::cell::Cell<bool>,
     settings_ui: design::SettingsUi,
     clear_window: Option<Window>,
@@ -182,53 +192,13 @@ fn safe_url(value: &str, home: &str) -> Option<String> {
         && u.password().is_none())
     .then(|| u.into())
 }
-fn resolve(input: &str, engine: &str) -> Result<String, String> {
-    let input = input.trim();
-    let (engine, input) = if let Some(q) = input.strip_prefix("g ") {
-        ("google", q.trim())
-    } else if let Some(q) = input.strip_prefix("y ") {
-        ("yandex", q.trim())
-    } else {
-        (engine, input)
-    };
-    if input.is_empty() {
-        return Err("Введите адрес или поисковый запрос".into());
-    }
-    if let Ok(u) = url::Url::parse(input) {
-        if matches!(u.scheme(), "http" | "https") && u.host_str().is_some() {
-            if !u.username().is_empty() || u.password().is_some() {
-                return Err("Адрес с логином или паролем не поддерживается".into());
-            }
-            return Ok(u.into());
-        }
-        if input.contains("://") || matches!(u.scheme(), "javascript" | "data" | "file") {
-            return Err("Поддерживаются адреса HTTP и HTTPS".into());
-        }
-    }
-    let authority = input.split('/').next().unwrap_or(input);
-    if !input.chars().any(char::is_whitespace)
-        && (authority.contains('.')
-            || authority == "localhost"
-            || authority.starts_with("localhost:"))
-    {
-        let host = authority.split(':').next().unwrap_or(authority);
-        let scheme = if matches!(host, "localhost" | "127.0.0.1") {
-            "http"
-        } else {
-            "https"
-        };
-        let u = url::Url::parse(&format!("{scheme}://{input}")).map_err(|e| e.to_string())?;
-        return safe_url(u.as_str(), "").ok_or("Некорректный адрес".into());
-    }
-    let mut u = url::Url::parse(if engine == "yandex" {
-        "https://yandex.ru/search/"
-    } else {
-        "https://www.google.com/search"
-    })
-    .unwrap();
-    u.query_pairs_mut()
-        .append_pair(if engine == "yandex" { "text" } else { "q" }, input);
-    Ok(u.into())
+#[path="search_engine.rs"] mod search_engine;
+use search_engine::resolve;
+fn set_engine(s:&State,engine:&str){
+ if s.borrow().engine==engine{return}
+ s.borrow_mut().engine=engine.into();
+ diagnostics::hit::search_engine_change_count();
+ design::changed(s);
 }
 fn snapshot(s: &Shell) -> Session {
     Session {
@@ -510,14 +480,14 @@ fn refresh_layout(s: &State) {
             d.tabs.iter().any(|t| t.data.url == design::SETTINGS_URL),
             d.controls.clone(),
             d.icon_cache.clone(),
-            d.appearance.light,
+            d.appearance.theme.light(),
         )
     };
     let width = window
         .as_ref()
         .map(|w| w.client_area_bounds_in_screen().width)
         .unwrap_or(1280);
-    let capacity = ((width - if private { 264 } else { 176 }) / 162).clamp(1, 8) as usize;
+    let capacity = ((width - if private { 264 } else { 176 }) / (166+2*s.borrow().appearance.theme.density.delta())).clamp(1, 8) as usize;
     let pin_slots = pins.min(if pins < items.iter().filter(|t| t.2).count() {
         capacity.saturating_sub(1)
     } else {
@@ -533,7 +503,7 @@ fn refresh_layout(s: &State) {
     let mut rank = 0;
     for (button, close, member) in &items {
         if !member {
-            visible(&View::from(button), false);
+            visible(&View::from(button), false);if let Some(v)=button.parent_view(){visible(&v,false);}
             visible(&View::from(close), false);
             continue;
         }
@@ -544,7 +514,7 @@ fn refresh_layout(s: &State) {
         } else {
             i - pins >= regular_start && i - pins < regular_start + regular_slots
         };
-        visible(&View::from(button), show);
+        visible(&View::from(button), show);if let Some(v)=button.parent_view(){visible(&v,show);}
         visible(&View::from(close), show);
     }
     for (i, b) in controls.iter().enumerate() {
@@ -638,12 +608,12 @@ fn refresh_tab(s: &State, id: u64, restyle:bool) {
     };
     diagnostics::hit::refresh_tab_count();
     if restyle {
-        design::button(&button, &p, active);
+        design::tab(&button, &p, active);
         design::button(&close, &p, active);
     }
     design::bind(
         &cache,
-        p.light,
+        p.theme.light(),
         Slot::TabClose(id),
         &close,
         IconId::Close,
@@ -669,10 +639,8 @@ fn refresh_tab(s: &State, id: u64, restyle:bool) {
     let tip = CefString::from(indicator.tip(&title).as_str());
     button.set_tooltip_text(Some(&tip));
     if indicator.state == TabLifecycle::Discarded {
-        let muted = if p.light { 0xff64616d } else { 0xffaaa9b5 };
-        for state in [ButtonState::NORMAL, ButtonState::HOVERED, ButtonState::PRESSED] {
-            button.set_text_color(state, muted);
-        }
+        let muted = p.theme.muted();
+        button.set_text_color(ButtonState::NORMAL, muted);
     }
     let label = CefString::from(format!("Закрыть вкладку {}", title).as_str());
     close.set_accessible_name(Some(&label));
@@ -704,7 +672,7 @@ fn engine_label(controls: &[LabelButton], engine: &str) {
     if let Some(b) = controls.get(4) {
         label_text(
             b,
-            if engine == "yandex" {
+            if engine=="duckduckgo"{"DuckDuckGo"}else if engine == "yandex" {
                 "Яндекс"
             } else {
                 "Google"
@@ -732,7 +700,7 @@ fn refresh_address(s: &State) {
             d.controls.get(6).cloned(),
             library::bookmarked(&d),
             d.icon_cache.clone(),
-            d.appearance.light,
+            d.appearance.theme.light(),
         )
     };
     if let Some(a) = address
@@ -764,7 +732,7 @@ fn refresh_navigation(s: &State) {
         (
             d.controls.iter().take(3).cloned().collect::<Vec<_>>(),
             d.icon_cache.clone(),
-            d.appearance.light,
+            d.appearance.theme.light(),
         )
     };
     let browser = current(s);
@@ -898,12 +866,8 @@ fn make_bar(height: i32) -> Panel {
     let mut delegate = Bar::new(height);
     let panel = panel_create(Some(&mut delegate)).unwrap();
     let mut settings = box_settings(true);
-    settings.inside_border_insets = Insets {
-        top: 5,
-        left: 8,
-        bottom: 5,
-        right: 8,
-    };
+    panel.set_id(7699);
+    panel.set_insets(Some(&Insets{left:8,right:8,top:5,bottom:5}));
     settings.between_child_spacing = 4;
     panel.set_to_box_layout(Some(&settings));
     panel
@@ -1017,11 +981,11 @@ fn create_tab_controls(s: &State, data: SavedTab) -> Option<u64> {
     let close = label_button_create(Some(&mut close), Some(&CefString::from("×"))).unwrap();
     button.set_accessible_name(Some(&CefString::from(data.title.as_str())));close.set_accessible_name(Some(&CefString::from(format!("Закрыть вкладку {}",data.title).as_str())));
     if let Some(w) = window {
-        w.add_child_view(Some(&mut View::from(&button)));
+        let frame=panel_create(None).unwrap();
+        frame.set_to_fill_layout();
+        frame.add_child_view(Some(&mut View::from(&button)));
+        w.add_child_view(Some(&mut View::from(&frame)));
         w.add_child_view(Some(&mut View::from(&close)));
-        if let Some(l) = w.get_layout().and_then(|l| l.as_box_layout()) {
-            l.set_flex_for_view(Some(&mut View::from(&button)), 0);
-        }
     }
     {
         let mut d=s.borrow_mut();
@@ -1237,6 +1201,8 @@ fn finish_discard(s: &State, id: u64) {
         };
         debug_assert!(tab.view.is_none());
         tab.discarded_at = Some(Instant::now());
+        if d.probe.panel==Some(id){media_diagnostics::stop(&d);d.probe=Default::default();}
+        d.probe.watched.retain(|v|*v!=id);
         d.media.clear_media_for_tab(id);
         d.site.browsers.retain(|_, v| *v != id);
         d.site.notices.remove(&id);
@@ -1269,6 +1235,8 @@ fn remove_tab(s: &State, id: u64) {
         d.groups.last.retain(|_,v| *v != id);
         d.groups.pending.remove(&id);
         d.site.notices.remove(&id);
+        if d.probe.panel==Some(id){media_diagnostics::stop(&d);d.probe=Default::default();}
+        d.probe.watched.retain(|v|*v!=id);
         d.media.clear_media_for_tab(id);
         d.site.browsers.retain(|_, v| *v != id);
         d.site.pending.retain(|_, v| *v != id);
@@ -1302,7 +1270,7 @@ fn remove_tab(s: &State, id: u64) {
         // Do not keep a RefCell guard across CEF calls.
         let bar = s.borrow().bars.first().cloned();
         if let Some(bar) = bar {
-            bar.remove_child_view(Some(&mut View::from(&tab.button)));
+            if let Some(mut frame)=tab.button.parent_view(){bar.remove_child_view(Some(&mut frame));}
             bar.remove_child_view(Some(&mut View::from(&tab.close)));
         }
         if let Some(v) = &tab.view {
@@ -1337,6 +1305,7 @@ fn remove_tab(s: &State, id: u64) {
     }
 }
 fn navigate(s: &State, input: &str) {
+    if input.trim()=="velocity:media-diagnostics"{media_diagnostics::open(s);return}
     if input.trim()=="mayersttly://appearance"{design::command(s,79);return}
     if input.trim()==design::SETTINGS_URL{design::command(s,27);return}
     let engine = s.borrow().engine.clone();
@@ -1391,6 +1360,8 @@ fn action(s: &State, command: i32) {
         36=>library::close(s),
         34=>design::clear_answer(s,true),
         35=>design::clear_answer(s,false),
+        7600..=7605 => theme_ui::apply(s,theme::Theme::preset((command-7600) as usize)),
+        7606 => theme_ui::open(s),
         27..=33 | 40..=52 | 79 => design::command(s, command),
         20..=26 | 3000..=3019 | 4000..=4019 => library::command(s, command),
         1 => {
@@ -1441,15 +1412,13 @@ fn action(s: &State, command: i32) {
             }
         }
         5 => {
-            let mut d = s.borrow_mut();
-            d.engine = if d.engine == "google" {
-                "yandex".into()
-            } else {
-                "google".into()
-            };
-            drop(d);
-            design::changed(s);
+            let next=search_engine::next(&s.borrow().engine);
+            set_engine(s,next);
         }
+        7900=>proxy_ui::open(s),
+        7901=>zapret_ui::open(s),
+        7800=>media_diagnostics::open(s),
+        7700=>set_engine(s,"duckduckgo"),
         6 => {
             let home = s.borrow().home.clone();
             new_tab(
@@ -1502,7 +1471,9 @@ fn action(s: &State, command: i32) {
 }
 // Let the native button callback unwind before its tab/button can be destroyed.
 wrap_task! {struct DeferredControlTask{state:Weak<RefCell<Shell>>,command:i32}impl Task{fn execute(&self){if let Some(state)=self.state.upgrade(){action(&state,self.command);}}}}
-wrap_button_delegate! {struct Control{state:State,command:i32} impl ViewDelegate{fn preferred_size(&self,_view:Option<&mut View>)->Size{Size{width:if self.command==65{88}else if self.command==0{1}else if self.command==5{80}else if self.command==36{24}else if (20..=22).contains(&self.command){104}else if self.command<0&&(-self.command)%2==0{130}else if self.command<0{24}else if self.command==24{150}else if self.command==27{84}else if (28..=35).contains(&self.command){210}else if (20..=26).contains(&self.command){64}else if self.command>=4000{90}else{48},height:if self.command==0{38}else{30}}}fn maximum_size(&self,_v:Option<&mut View>)->Size{if self.command<0&&(-self.command)%2==0{Size{width:220,height:34}}else{Size::default()}}} impl ButtonDelegate{fn on_button_pressed(&self,_button:Option<&mut Button>){if self.command==36||self.command>=4000||(self.command<0&&(-self.command)%2==1){let mut task=DeferredControlTask::new(Shared::downgrade(&self.state),self.command);post_task(ThreadId::UI,Some(&mut task));}else{action(&self.state,self.command);}}}}
+wrap_button_delegate! {struct Control{state:State,command:i32} impl ViewDelegate{fn preferred_size(&self,_view:Option<&mut View>)->Size{Size{width:if self.command==65{88}else if self.command==0{1}else if self.command==5{104}else if self.command==36{24}else if (20..=22).contains(&self.command){104}else if self.command<0&&(-self.command)%2==0{130+2*self.state.try_borrow().map(|d|d.appearance.theme.density.delta()).unwrap_or(0)}else if self.command<0{24}else if self.command==24{150}else if self.command==27{84}else if (28..=35).contains(&self.command){210}else if (20..=26).contains(&self.command){64}else if self.command>=4000{90}else{48},height:if self.command==0{38}else{30}}}fn maximum_size(&self,_v:Option<&mut View>)->Size{if self.command<0&&(-self.command)%2==0{Size{width:220,height:34}}else{Size::default()}}} impl ButtonDelegate{fn on_button_pressed(&self,_button:Option<&mut Button>){if matches!(self.command,21|22) && _button.is_some_and(|b|b.id()==self.command)
+    && library::toggle_close(&self.state,self.command) { return; }
+if self.command==36||self.command>=4000||(self.command<0&&(-self.command)%2==1){let mut task=DeferredControlTask::new(Shared::downgrade(&self.state),self.command);post_task(ThreadId::UI,Some(&mut task));}else{action(&self.state,self.command);}}}}
 wrap_textfield_delegate! {struct Address{state:State} impl ViewDelegate{} impl TextfieldDelegate{fn on_key_event(&self,textfield:Option<&mut Textfield>,event:Option<&KeyEvent>)->i32{if let(Some(a),Some(e))=(textfield,event){if e.type_==KeyEventType::RAWKEYDOWN && e.windows_key_code==13{navigate(&self.state,&CefString::from(&a.text()).to_string());return 1}}0}}}
 wrap_browser_view_delegate! {struct TabDelegate{state:State}impl ViewDelegate{} impl BrowserViewDelegate{
 fn on_browser_created(&self,view:Option<&mut BrowserView>,_browser:Option<&mut Browser>){if let Some(view)=view{view.set_prefer_accelerators(1);}}
@@ -1524,6 +1495,8 @@ wrap_client! {struct ShellClient{state:State,id:u64} impl Client{
     fn load_handler(&self)->Option<LoadHandler>{Some(Load::new(self.state.clone(),self.id))}
 }}
 wrap_display_handler! {struct Display{state:State,id:u64} impl DisplayHandler{
+fn on_console_message(&self,b:Option<&mut Browser>,_level:LogSeverity,msg:Option<&CefString>,_source:Option<&CefString>,_line:i32)->i32{media_diagnostics::console(&self.state,self.id,b,msg)}
+
     fn on_fullscreen_mode_change(&self,_browser:Option<&mut Browser>,fullscreen:i32){page_fullscreen(&self.state,self.id,fullscreen!=0);}
     fn on_address_change(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, url: Option<&CefString>) {
         if !frame.is_some_and(|f| f.is_main() != 0) { return; }
@@ -1573,6 +1546,7 @@ fn on_load_start(&self, browser: Option<&mut Browser>, frame: Option<&mut Frame>
     // navigations. Read the committed URL only for tracked tabs.
     let committed = CefString::from(&frame.url()).to_string();
     if let Some(t)=self.state.borrow_mut().tabs.iter_mut().find(|t|t.id==id){protection::set(t,[false;5]);}
+    media_diagnostics::start(&self.state,id,frame,&committed);
     scroll::start(&self.state,id,browser_id,&committed);
     if self.state.borrow().media.tracks(id) {
         let mut state = self.state.borrow_mut();
@@ -1587,6 +1561,7 @@ fn on_load_error(&self,browser:Option<&mut Browser>,frame:Option<&mut Frame>,cod
 fn on_load_end(&self,browser:Option<&mut Browser>,frame:Option<&mut Frame>,status:i32){
     let (Some(b),Some(f))=(browser,frame) else{return};
     if f.is_main()==0{return}
+    if self.state.borrow().probe.watched.contains(&self.id){media_diagnostics::status(&self.state,self.id,&CefString::from(&f.url()).to_string(),status);}
     scroll::end(&self.state,self.id,b,f,status);
     let mode = self.state.borrow().energy.mode;
     game_control::send(f,mode);
@@ -1824,7 +1799,7 @@ wrap_window_delegate! {struct MainWindow{state:State,initial:Vec<SavedTab>,selec
         fn window_runtime_style(&self)->RuntimeStyle{RuntimeStyle::ALLOY}
         fn can_resize(&self,_window:Option<&mut Window>)->i32{1}fn can_maximize(&self,_window:Option<&mut Window>)->i32{1}fn can_minimize(&self,_window:Option<&mut Window>)->i32{1}
         fn on_window_created(&self,window:Option<&mut Window>){super::startup::record("window_created");let Some(w)=window else{return};self.state.borrow_mut().window=Some(w.clone());privacy::register(&self.state);w.set_background_color(design::colors(&self.state.borrow().appearance).0);
-            tabs::install(&self.state,w);design::window_icon(w);let root=w.set_to_box_layout(Some(&box_settings(false))).unwrap();let bars=vec![make_bar(38),make_bar(48)];for bar in &bars{w.add_child_view(Some(&mut View::from(bar)));}
+            tabs::install(&self.state,w);resource_panel::install_drag(&self.state,w);design::window_icon(w);let root=w.set_to_box_layout(Some(&box_settings(false))).unwrap();let bars=vec![make_bar(38),make_bar(48)];for bar in &bars{w.add_child_view(Some(&mut View::from(bar)));}
             let mut content_delegate=Bar::new(0);let content=panel_create(Some(&mut content_delegate)).unwrap();content.set_to_fill_layout();
             {let mut d=self.state.borrow_mut();d.bars=bars.clone();d.content=Some(content.clone());}
 
@@ -1889,11 +1864,7 @@ pub fn launch() {
     let mut metadata = (vec![], None);
     if let Some(session) = saved {
         metadata = (session.groups, session.active_group);
-        engine = if session.engine == "yandex" {
-            "yandex".into()
-        } else {
-            "google".into()
-        };
+        engine=search_engine::restore(&session.engine).into();
         home=design::home(&appearance,&engine);
         for (index, mut tab) in session.tabs.into_iter().take(32).enumerate() {
             if let Some(url) = safe_url(&tab.url, &home) {
@@ -1928,7 +1899,7 @@ fn open_window(profile:PathBuf,appearance:design::Preferences,engine:String,home
     if context.is_none(){return}
     let privacy=privacy::read(&profile,private);
     diagnostics::hit::shell_created_count();
-    let profile_settings = if private { ProfileSettings::default() } else { ProfileSettings::load(&profile) };
+    let profile_settings = if private { ProfileSettings::default() } else { super::resource_profiles::engine_flags::START.get().copied().unwrap_or_else(||ProfileSettings::load(&profile)) };
     if !private { diagnostics::power(2,None,profile_settings.auto_eco_on_battery); }
     let resource_profile = profile_settings.active;
     let mut resources = Default::default();
@@ -1947,7 +1918,7 @@ fn open_window(profile:PathBuf,appearance:design::Preferences,engine:String,home
         governor,
         last_auto_discard_at: None,
         auto_discard_report: Default::default(),
-        vault:vault::Vault::default(),media:media::Media::default(),private,context,window_id:privacy::next_id(),privacy,
+        probe:Default::default(),vault:vault::Vault::default(),media:media::Media::default(),private,context,window_id:privacy::next_id(),privacy,
         window: None,
         ui:Default::default(),icon_cache: Default::default(),appearance,applied_theme:Default::default(),menu_open:std::cell::Cell::new(false),clear_window:None,settings_ui:design::SettingsUi::default(),
         address: None,

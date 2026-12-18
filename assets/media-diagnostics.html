@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; media-src 'self'; script-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Диагностика медиа</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0d0e12;color:#eeeae3;font:14px/1.5 "Segoe UI",sans-serif}main{max-width:1160px;margin:auto;padding:30px}
+header,nav{display:flex;align-items:center;gap:10px;flex-wrap:wrap}header{justify-content:space-between;margin-bottom:20px}
+h1,h2,p{margin:0}h1{font-size:30px;font-weight:600}h2{font-size:17px;margin-bottom:12px}
+small{color:#e5a4b5;letter-spacing:2px;font:12px Consolas}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+section{background:#181920;border:1px solid #30313b;padding:20px;border-radius:14px}
+section:first-child{grid-row:span 2}table{width:100%;border-collapse:collapse}
+td,th{padding:7px 0;border-bottom:1px solid #30313b;text-align:left;font-weight:400}
+td:last-child,th:last-child{text-align:right}th,p,footer{color:#b4b5c3;font-size:13px}
+.ok{color:#79e3bc}.no{color:#ffa5a1}.maybe{color:#ffdc91}
+a,button{font:600 13px "Segoe UI";cursor:pointer;background:#32333f;border:none;color:white;text-decoration:none;padding:9px 14px;border-radius:8px}
+a{background:#e5a4b5;color:#20131b}a:hover,button:hover{filter:brightness(1.2)}
+nav{margin:12px 0}pre{white-space:pre-wrap;max-height:168px;overflow:auto;background:#101116;padding:12px;border-radius:8px;color:#c5d3eb;font:13px/1.6 Consolas;margin-bottom:0}
+dl{display:grid;grid-template-columns:auto 1fr;margin:0 0 10px;gap:5px}dd{margin:0;text-align:right}footer{margin-top:16px}#summary{margin-top:14px} @media(max-width:850px){.grid{grid-template-columns:1fr}main{padding:16px}}
+</style>
+<main><header><div><small>MAYERSTTLY / MEDIA</small><h1>Диагностика медиа</h1></div>
+<nav><button id="rerun">Проверить снова</button><button id="save">Сохранить JSON</button></nav></header>
+<div class="grid"><section><h2>Поддержка кодеков</h2><table><thead><tr><th>Формат</th><th>canPlayType</th><th>MSE</th></tr></thead><tbody></tbody></table>
+<p id="summary">Проверяем возможности браузера…</p></section>
+<section><h2>Защищённое видео и звук</h2><dl id="status"></dl><p>GPU-процесс сам по себе не подтверждает аппаратное декодирование. Отказ EME возможен и при неподдерживаемом формате.</p></section>
+<section><h2>Проверка сервисов</h2><p>Откройте сервис, запустите трек и вернитесь сюда. Для входа используйте только страницу сервиса.</p>
+<nav><a id="spotify" href="https://open.spotify.com/" target="_blank" rel="noopener noreferrer">Проверить Spotify</a>
+<a id="yandex" href="https://music.yandex.ru/" target="_blank" rel="noopener noreferrer">Проверить Яндекс Музыку</a></nav>
+<pre id="events">Событий пока нет</pre></section></div>
+<footer>Наблюдение работает для новых вкладок этих сервисов, пока открыта диагностика. Журнал содержит до 48 событий. Данные не отправляются автоматически.</footer></main>
+<script src="media-diagnostics.js"></script></html>

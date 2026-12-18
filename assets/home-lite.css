@@ -23,3 +23,5 @@ summary{padding:10px}
 .quick-link-row{justify-content:space-between;text-align:left;border-bottom:1px solid var(--line);padding:6px 0;overflow-wrap:anywhere}
 #quick-link-form{margin-top:14px;flex-wrap:wrap}
 #quick-link-form input{flex-basis:160px}
+
+select#engine{cursor:pointer;background:var(--surface,var(--bg));color:var(--fg,inherit);padding:7px 5px;border:1px solid var(--border,var(--line,transparent));border-radius:8px;font:13px "Segoe UI",sans-serif;max-width:36%}

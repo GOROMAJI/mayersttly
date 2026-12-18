@@ -155,6 +155,7 @@ fn dismissed(s: &State, tab: u64, key: u64) {
     }
 }
 pub(super) fn error(s: &State, tab: u64, url: &str, code: Errorcode, certificate: bool) {
+    if code!=Errorcode::ABORTED && s.borrow().probe.watched.contains(&tab){media_diagnostics::status(s,tab,url,0);}
     if code == Errorcode::ABORTED {
         return;
     }
@@ -265,6 +266,8 @@ pub(super) fn popup(
         },
         false,
     );
+    let target={s.borrow().tabs.iter().find(|t|t.id==id).map(|t|t.data.url.clone())};
+    if let Some(target)=target{media_diagnostics::watch(s,parent,id,&target);}
     s.borrow_mut().site.pending.insert((parent, popup), id);
     *client = Some(ShellClient::new(s.clone(), id));
     0
@@ -338,6 +341,13 @@ wrap_task! {struct SiteCheck{state:State,tick:u32}impl Task{fn execute(&self){
         counts.insert("media_sessions_count", sessions as u64);
         counts.insert("media_pending_count", pending as u64);
         report["diagnostics"] = serde_json::json!(counts);
+        d.probe.publish(&mut report["diagnostics"],media_diagnostics::gpu(&d));
+        zapret::publish(&mut report["diagnostics"], &d.appearance.zapret_strategy);
+        proxy_ui::active().publish(&mut report["diagnostics"],&d.appearance.proxy);
+        diagnostics::engine(&mut report["diagnostics"],d.profile_settings);
+        report["diagnostics"]["search_engine_active"]=d.engine.clone().into();
+        let theme=&d.appearance.theme;
+        diagnostics::publish_theme(&mut report["diagnostics"],theme::NAMES[theme.index()],&theme.accent,theme.pixel());
         diagnostics::publish_groups(&mut report["diagnostics"], d.groups.groups.len(), d.groups.active.as_deref());
         report["diagnostics"]["battery_percent"] = serde_json::json!(diagnostics::battery_percent());
         report["discard_warnings"] = serde_json::json!(d.tabs.iter().filter_map(|t|{

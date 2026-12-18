@@ -90,9 +90,14 @@ impl WindowDelegate{
  fn on_window_created(&self,window:Option<&mut Window>){
  let Some(w)=window else{return};
  design::window_icon(w);
+ let prefs=self.state.borrow().appearance.clone();
+ let bg=design::colors(&prefs).0;
+ design::window_frame(w,&prefs);
+ w.set_background_color(bg);
  w.set_title(Some(&CefString::from(self.title.as_str())));
  w.set_to_box_layout(Some(&box_settings(false)));
  let panel=make_bar(0);
+ panel.set_background_color(bg);
  panel.set_to_box_layout(Some(&box_settings(false)));
  w.add_child_view(Some(&mut View::from(&panel)));
  if let Some(l)=w.get_layout().and_then(|l|l.as_box_layout()){l.set_flex_for_view(Some(&mut View::from(&panel)),1);}
@@ -101,11 +106,13 @@ impl WindowDelegate{
  let ask=self.ticket.borrow().is_some();
  if ask{design::settings_label(&self.state,&panel,"Всё равно выгрузить вкладку?",false,&mut labels);}
  let row=make_bar(52);
+ row.set_background_color(bg);
  let mut buttons=vec![];
  for (yes,text) in [(false,if ask{"Отмена"}else{"Закрыть"}),(true,"Всё равно выгрузить")]{
  if yes && !ask{continue}
  let mut d=Choice::new(Shared::downgrade(&self.state),self.ticket.clone(),yes);
  if let Some(b)=label_button_create(Some(&mut d),Some(&CefString::from(text))){
+ design::button(&b,&prefs,!yes);
  row.add_child_view(Some(&mut View::from(&b)));buttons.push(b);
  }
  }

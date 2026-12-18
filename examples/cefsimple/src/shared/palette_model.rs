@@ -75,6 +75,16 @@ pub(super) fn catalog(game: bool, pinned: bool) -> Vec<Entry> {
         ("Бюджет памяти · задать лимит", "set memory budget ram", Action(super::memory_budget::FOCUS)),
         ("Переключить Eco Mode", "toggle eco mode экономия батарея", Action(super::power_state::TOGGLE)),
         ("Открыть группы", "tab groups", Action(super::group_data::OPEN)),
+        ("Тема: Тёмная", "theme dark", Action(7600)),
+        ("Тема: Светлая", "theme light", Action(7601)),
+        ("Тема: Системная", "theme system", Action(7602)),
+        ("Тема: Пиксельная", "theme pixel", Action(7603)),
+        ("Тема: Минимализм", "theme minimal", Action(7604)),
+        ("Тема: Высокий контраст", "theme contrast", Action(7605)),
+        ("Тема: Настроить…", "theme custom", Action(7606)),
+        ("Поиск: DuckDuckGo", "search ddg поисковик", Action(7700)),
+        ("Диагностика медиа", "media diagnostics codecs widevine spotify", Action(7800)),
+        ("Настройки прокси", "proxy socks5 обход тспу", Action(7900)),
         ("Выход · закрыть окно", "quit exit", Exit),
     ];
     list.into_iter()
@@ -181,7 +191,7 @@ mod tests {
     }
     #[test]
     fn empty() {
-        assert_eq!(search("  ").len(), 24)
+        assert_eq!(search("  ").len(), 34)
     }
     #[test]
     fn case() {
@@ -214,10 +224,10 @@ mod tests {
     fn limit() {
         let mut m = model();
         assert_eq!(m.visible(20), 0..15);
-        for _ in 0..30 {
+        for _ in 0..33 {
             m.key(40);
         }
-        assert_eq!(m.visible(15), 15..24);
+        assert_eq!(m.visible(15), 30..34);
         assert_eq!(m.key(13), Step::Run(Exit))
     }
     #[test]
@@ -242,4 +252,13 @@ mod tests {
         assert!(m.entries[4].label.contains("Выключить"));
         assert!(m.entries[12].label.contains("Открепить"))
     }
+}
+
+#[test]
+fn theme_commands(){
+ for i in 0..6 {
+ let entry=catalog(false,false).into_iter().find(|e|e.cmd==Command::Action(7600+i)).unwrap();
+ let t=super::lite_home::theme::Theme::preset(i as usize);
+ assert_eq!(entry.label,format!("Тема: {}",super::lite_home::theme::NAMES[t.index()]));
+ }
 }

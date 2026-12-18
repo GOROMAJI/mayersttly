@@ -36,7 +36,7 @@ pub(super) fn normalize(s: &State) {
     let Some(bar) = bar else { return };
     tab_order::place(&items, |button, index| {
         diagnostics::hit::reorder_child_view_count();
-        bar.reorder_child_view(Some(&mut View::from(button)), index);
+        let mut v=View::from(button);if index%2==0{if let Some(frame)=v.parent_view(){v=frame;}}bar.reorder_child_view(Some(&mut v), index);
     });
     // Mount + once, after the optional private badge. Later pair moves
     // push it back to the end without an extra reorder call.
@@ -66,6 +66,16 @@ wrap_task!{struct TabAction{state:Weak<RefCell<Shell>>,id:u64,command:i32}impl T
 }}}
 wrap_menu_model_delegate!{struct TabMenu{state:State,id:u64}impl MenuModelDelegate{fn execute_command(&self,_model:Option<&mut MenuModel>,command:i32,_flags:EventFlags){let mut task=TabAction::new(Shared::downgrade(&self.state),self.id,command);post_task(ThreadId::UI,Some(&mut task));}}}
 wrap_task!{struct ShowTabMenu{state:Weak<RefCell<Shell>>,id:u64,x:i32,y:i32}impl Task{fn execute(&self){let Some(s)=self.state.upgrade()else{return};let(w,pinned,unload)={let d=s.borrow();let Some(t)=d.tabs.iter().find(|t|t.id==self.id)else{return};(d.window.clone(),t.data.pinned,match can_discard(&d,self.id,true,None){Ok(_)|Err(DiscardError::NeedsConfirmation(_))=>Some(1),Err(DiscardError::Blocked(_))=>Some(0),_=>None})};let Some(w)=w else{return};let mut delegate=TabMenu::new(s.clone(),self.id);if let Some(mut menu)=menu_model_create(Some(&mut delegate)){for(c,label)in [(80,if pinned{"Открепить вкладку"}else{"Закрепить вкладку"}),(81,"Переместить влево"),(82,"Переместить вправо"),(group_data::MOVE,"Переместить в группу…"),(8,"Закрыть вкладку")]{menu.add_item(c,Some(&CefString::from(label)));}if let Some(enabled)=unload{menu.add_item(DISCARD,Some(&CefString::from("Выгрузить")));menu.set_enabled(DISCARD,enabled);}
+let prefs=s.borrow().appearance.clone();
+let (bg,fg,surface,_accent)=design::colors(&prefs);
+for id in [80,81,82,group_data::MOVE,8,DISCARD] {
+    if id==DISCARD && unload.is_none(){continue}
+    menu.set_color(id,MenuColorType::BACKGROUND,bg);
+    menu.set_color(id,MenuColorType::TEXT,fg);
+    menu.set_color(id,MenuColorType::BACKGROUND_HOVERED,surface);
+    menu.set_color(id,MenuColorType::TEXT_HOVERED,prefs.theme.ink());
+    menu.set_font_list(id,Some(&CefString::from(prefs.theme.font())));
+}
 let r=w.client_area_bounds_in_screen();w.show_menu(Some(&mut menu),Some(&Point{x:r.x+self.x,y:r.y+self.y}),MenuAnchorPosition::TOPLEFT);}}}}
 #[cfg(target_os="windows")]
 mod native{
@@ -74,7 +84,7 @@ mod native{
  #[link(name="comctl32")]unsafe extern "system"{fn SetWindowSubclass(w:H,p:Option<Proc>,id:usize,data:usize)->i32;fn DefSubclassProc(w:H,m:u32,a:usize,b:isize)->isize;fn RemoveWindowSubclass(w:H,p:Option<Proc>,id:usize)->i32;}
  #[link(name="user32")]unsafe extern "system"{fn SetCapture(w:H)->H;fn ReleaseCapture()->i32;}
  struct Hook{state:Weak<RefCell<Shell>>,down:Option<(u64,i32,i32)>,dragging:bool,last_target:Option<u64>}
- fn hit(s:&State,x:i32,y:i32)->Option<u64>{let d=s.try_borrow().ok()?;for t in &d.tabs{let r=t.button.bounds();if t.button.is_drawn()!=0&&x>=r.x&&x<r.x+r.width&&y>=r.y&&y<r.y+r.height{return Some(t.id)}}None}
+ fn hit(s:&State,x:i32,y:i32)->Option<u64>{let d=s.try_borrow().ok()?;for t in &d.tabs{let r=t.button.parent_view()?.bounds();if t.button.is_drawn()!=0&&x>=r.x&&x<r.x+r.width&&y>=r.y&&y<r.y+r.height{return Some(t.id)}}None}
  unsafe extern "system" fn callback(w:H,m:u32,a:usize,b:isize,id:usize,data:usize)->isize{unsafe{
   let hook=&mut*(data as *mut Hook);
   if m==0x82{RemoveWindowSubclass(w,Some(callback),id);let result=DefSubclassProc(w,m,a,b);drop(Box::from_raw(data as *mut Hook));return result}

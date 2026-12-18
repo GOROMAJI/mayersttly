@@ -1,0 +1,59 @@
+/* The art stays behind the entire viewport, even when the new tab scrolls. */
+.binary-scene .newtab { background:#000; }
+.binary-scene .newtab::before, .binary-scene .newtab::after,
+.binary-scene .scenery, .binary-scene .code, .binary-scene .mascot {
+  display:none!important;
+}
+#binary-art {
+  position:fixed;
+  inset:0;
+  width:100%;
+  height:100%;
+  z-index:-1;
+  pointer-events:none;
+  display:block;
+}
+#binary-art[hidden] { display:none; }
+.binary-scene .center {
+  padding:clamp(14px,3vh,42px) 18px 24px;
+  text-shadow:0 1px 5px black,0 0 12px black;
+  background:radial-gradient(ellipse at 50% 30%,#000e 10%,#0009 52%,transparent 76%);
+}
+.binary-scene .center :is(h1,.hint,.tagline) { color:#f2eff1; }
+.binary-scene .center .logo {
+  display:inline-block; vertical-align:middle; width:40px; height:40px;
+  margin:0 10px 0 0; filter:drop-shadow(0 2px 5px black);
+}
+.binary-scene .center h1 {
+  display:inline-block; vertical-align:middle; margin:0;
+  font-size:clamp(21px,3vw,34px); min-height:0;
+}
+.binary-scene .center .tagline {margin:6px 0 16px;}
+.binary-scene .center nav {margin-top:14px;}
+.binary-scene .center .hint {margin:12px 0 0;}
+.binary-scene .center :is(nav,form) {text-shadow:none;}
+.binary-scene .appearance select {max-width:100%;}
+@media(max-height:700px) {
+  .binary-scene .center {padding-top:12px;}
+  .binary-scene .center .tagline {margin:4px 0 10px;}
+  .binary-scene .center nav {margin-top:10px;}
+}
+@media(max-width:560px) {
+  .binary-scene .center .logo {width:26px;height:26px;margin-right:4px;}
+}
+/* Keep the subject visible between side widgets on smaller laptop screens. */
+@media(min-width:981px) {
+  .binary-scene .center {max-width:min(660px,54vw);}
+  .binary-scene .newtab .music-widget {
+    position:absolute; right:1.6vw; top:12vh; margin:0; width:min(280px,21vw);
+  }
+  .binary-scene .newtab .widget-rail {top:12vh;}
+}
+@media(max-width:980px) {
+  .binary-scene .center {padding-bottom:8px;}
+  .binary-scene .newtab .music-widget {margin:52vh auto 18px;}
+  .binary-scene .center:has(~ .music-widget[hidden]) {padding-bottom:52vh;}
+}
+.binary-scene .center .hint {
+  display:inline-block; padding:4px 10px; background:#000c; border-radius:8px;
+}

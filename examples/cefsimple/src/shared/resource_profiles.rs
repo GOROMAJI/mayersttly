@@ -16,6 +16,8 @@ pub(crate) enum Profile {
     Work = 3,
 }
 impl Profile {
+    pub fn renderer_limit(self)->u32{match self{Self::Balanced=>6,Self::Minimal=>3,Self::Game=>2,Self::Work=>8}}
+
     pub const ALL: [Self; 4] = [Self::Balanced, Self::Minimal, Self::Game, Self::Work];
     pub fn name(self) -> &'static str {
         match self {
@@ -63,16 +65,26 @@ pub(crate) struct ProfileSettings {
     version: u32,
     pub active: Profile,
     #[serde(default)]
+    pub renderer_process_limit:u32,
+    #[serde(default)]
+    pub disable_bfcache:bool,
+    #[serde(default)]
     pub auto_eco_on_battery: bool,
     #[serde(default, deserialize_with = "super::memory_budget::Budget::deserialize_optional")]
     pub memory_budget_mb: super::memory_budget::Budget,
 }
 impl Default for ProfileSettings {
     fn default() -> Self {
-        Self { version: 1, auto_eco_on_battery: false, active: Profile::Balanced, memory_budget_mb: Default::default() }
+        Self { renderer_process_limit:Profile::Balanced.renderer_limit(), disable_bfcache:true, version: 1, auto_eco_on_battery: false, active: Profile::Balanced, memory_budget_mb: Default::default() }
     }
 }
 impl ProfileSettings {
+    pub fn select(&mut self,profile:Profile){
+        self.active=profile;
+        self.renderer_process_limit=profile.renderer_limit();
+        self.disable_bfcache=true;
+    }
+
     pub fn load(dir: &Path) -> Self {
         let read = || -> io::Result<Self> {
             let path = dir.join("profiles.json");
@@ -206,10 +218,13 @@ mod tests {
     #[test]
     fn no_invented_settings() {
         let d = temp();
-        ProfileSettings { active: Profile::Game, ..Default::default() }.save(&d).unwrap();
+        let mut cfg=ProfileSettings::default(); cfg.select(Profile::Game);cfg.save(&d).unwrap();
         let v: serde_json::Value =
             serde_json::from_slice(&fs::read(d.join("profiles.json")).unwrap()).unwrap();
-        assert_eq!(v, serde_json::json!({"version":1,"active":"game","memory_budget_mb":0,"auto_eco_on_battery":false}));
+        assert_eq!(v, serde_json::json!({"version":1,"active":"game","renderer_process_limit":2,"disable_bfcache":true,"memory_budget_mb":0,"auto_eco_on_battery":false}));
         fs::remove_dir_all(d).unwrap();
     }
 }
+
+#[path="engine_flags.rs"]
+pub(crate) mod engine_flags;

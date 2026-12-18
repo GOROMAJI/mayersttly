@@ -17,7 +17,7 @@ fn icon_image(key:IconKey)->Option<Image>{
     })
 }
 fn icon(s:&Shell,slot:Slot,b:&LabelButton,name:I,selected:bool,text:bool){
-    bind(&s.icon_cache,s.appearance.light,slot,b,name,selected,text);
+    bind(&s.icon_cache,s.appearance.theme.light(),slot,b,name,selected,text);
 }
 pub(super) fn bind(cache:&icon_state::IconCache,light:bool,slot:Slot,b:&LabelButton,name:I,selected:bool,text:bool){
     let old=cache.get(slot);
@@ -38,7 +38,7 @@ pub(super) fn bind(cache:&icon_state::IconCache,light:bool,slot:Slot,b:&LabelBut
             b.set_image(state,Some(&mut image));
         }else{complete=false;}
     }
-    b.set_ink_drop_enabled(1);
+
     if complete {cache.commit(slot,desired);} else {cache.forget(slot);}
 }
 pub(super) fn control_icons(s:&Shell){
@@ -57,7 +57,7 @@ pub(super) fn window_frame(w:&Window,p:&Preferences){
         unsafe extern "system"{fn DwmSetWindowAttribute(hwnd:*mut std::ffi::c_void,attribute:u32,value:*const std::ffi::c_void,size:u32)->i32;}
         let hwnd=w.window_handle().0.cast();
         let color=|argb:u32|((argb&255)<<16)|(argb&0xff00)|((argb>>16)&255);
-        for (attr,value) in [(20,(!p.light)as u32),(33,2),(34,color(if p.light{0xffc7bac2}else{0xff51414e})),(35,color(colors(p).0)),(36,color(colors(p).1))]{
+        for (attr,value) in [(20,(!p.theme.light())as u32),(33,if p.theme.radius()==0{1}else if p.theme.radius()<=4{3}else{2}),(34,color(p.theme.border(false))),(35,color(colors(p).0)),(36,color(colors(p).1))]{
             let _=DwmSetWindowAttribute(hwnd,attr,(&value as *const u32).cast(),4);
         }
     }
@@ -80,9 +80,52 @@ pub(super) fn toggle_lite(s: &State) {
     }
     invalidate(s, |u| u.theme = true);
 }
-pub(super) fn colors(p:&Preferences)->(u32,u32,u32,u32){if p.light{(0xfff4f2ee,0xff24232a,0xffe9e6e1,0xff863248)}else{(0xff0d0e12,0xffeeeae3,0xff1d1e26,0xffe5a4b5)}}
-pub(super) fn button(b:&LabelButton,p:&Preferences,active:bool){let(bg,fg,surface,accent)=colors(p);b.set_font_list(Some(&CefString::from("Segoe UI Variable, Segoe UI, 13px")));b.set_background_color(if active{surface}else{bg});b.set_ink_drop_enabled(1);for st in [ButtonState::NORMAL,ButtonState::HOVERED,ButtonState::PRESSED]{b.set_text_color(st,if active{accent}else{fg});}b.set_text_color(ButtonState::DISABLED,if p.light{0xff64616d}else{0xffaaa9b5});}
-pub(super) fn apply(s:&Shell){let(bg,fg,surface,accent)=colors(&s.appearance);if s.applied_theme.get()!=Some(s.appearance.light){s.icon_cache.bump_theme();s.applied_theme.set(Some(s.appearance.light));if let Some(w)=&s.window{for(id,color)in [(ColorId::COLOR_PRIMARY_BACKGROUND,bg),(ColorId::COLOR_WINDOW_BACKGROUND,bg),(ColorId::COLOR_DIALOG_BACKGROUND,bg),(ColorId::COLOR_PRIMARY_FOREGROUND,fg),(ColorId::COLOR_TEXTFIELD_BACKGROUND,surface),(ColorId::COLOR_TEXTFIELD_FOREGROUND,fg),(ColorId::COLOR_FOCUSABLE_BORDER_FOCUSED,accent)]{w.set_theme_color(id.get_raw(),color);}w.theme_changed();window_frame(w,&s.appearance);}}if let Some(w)=&s.window{w.set_background_color(bg);}for bar in &s.bars{bar.set_background_color(bg);}if let Some(rail)=&s.rail{paint(&View::from(rail),&s.appearance);}for b in &s.controls{button(b,&s.appearance,false);}for t in &s.tabs{button(&t.button,&s.appearance,t.id==s.active);button(&t.close,&s.appearance,t.id==s.active);t.button.set_tooltip_text(Some(&CefString::from(t.data.title.as_str())));}if let Some(a)=&s.address{a.set_background_color(surface);a.apply_text_color(fg,None);}if let Some(n)=&s.notice{button(n,&s.appearance,true);}apply_settings(s); }
+pub(super) fn colors(p:&Preferences)->(u32,u32,u32,u32){p.theme.colors()}
+pub(super) fn button(b:&LabelButton,p:&Preferences,active:bool){
+ let t=&p.theme;
+ let(bg,fg,surface,_)=t.colors();
+ b.set_font_list(Some(&CefString::from(t.font())));
+ b.set_background_color(if active{surface}else{bg});
+ b.set_ink_drop_enabled((!t.pixel()).into());
+ b.set_text_color(ButtonState::NORMAL,if active{t.ink()}else{fg});
+ b.set_text_color(ButtonState::HOVERED,if active{fg}else{t.ink()});
+ b.set_text_color(ButtonState::PRESSED,t.ink());
+ b.set_text_color(ButtonState::DISABLED,t.muted());
+}
+pub(super) fn tab(b:&LabelButton,p:&Preferences,active:bool){
+ button(b,p,active);
+ let t=&p.theme;
+ // Views has no clip path for LabelButton. Use the requested curvature for horizontal text clearance.
+ let pad=i32::from(t.tab_radius(28))/2;
+ b.set_insets(Some(&Insets{left:pad,right:pad,top:0,bottom:0}));
+ if let Some(v)=b.parent_view(){
+   let n=i32::from(t.tab_border_width);
+   v.set_background_color(t.border(true));
+   v.set_insets(Some(&Insets{left:n,right:n,top:n,bottom:n}));
+ }
+ if active{
+ let (fill,text)=t.active();
+ b.set_background_color(fill);
+ for state in [ButtonState::NORMAL,ButtonState::HOVERED,ButtonState::PRESSED]{b.set_text_color(state,text);}
+ }
+}
+// Keep the border separate from the layout margins and child spacing.
+pub(super) fn inner(frame:&Panel)->Panel{
+ let child=panel_create(None).unwrap();
+ frame.set_to_fill_layout();
+ frame.add_child_view(Some(&mut View::from(&child)));
+ child
+}
+pub(super) fn panel(v:&View,p:&Preferences){
+ let t=&p.theme;
+ let n=i32::from(t.panel_border_width);
+ v.set_background_color(if n>0{t.border(false)}else{t.colors().0});
+ v.set_insets(Some(&Insets{left:n,right:n,top:n,bottom:n}));
+}
+pub(super) fn apply(s:&Shell){let(bg,fg,surface,accent)=colors(&s.appearance);if s.applied_theme.borrow().as_ref()!=Some(&s.appearance.theme){s.icon_cache.bump_theme();*s.applied_theme.borrow_mut()=Some(s.appearance.theme.clone());if let Some(w)=&s.window{for(id,color)in [(ColorId::COLOR_PRIMARY_BACKGROUND,bg),(ColorId::COLOR_WINDOW_BACKGROUND,bg),(ColorId::COLOR_DIALOG_BACKGROUND,bg),(ColorId::COLOR_PRIMARY_FOREGROUND,fg),(ColorId::COLOR_TEXTFIELD_BACKGROUND,surface),(ColorId::COLOR_TEXTFIELD_FOREGROUND,fg),(ColorId::COLOR_FOCUSABLE_BORDER_FOCUSED,accent)]{w.set_theme_color(id.get_raw(),color);}w.theme_changed();window_frame(w,&s.appearance);}}if let Some(w)=&s.window{w.set_background_color(bg);}for bar in &s.bars{
+ spacing(bar,&s.appearance);
+ bar.set_background_color(bg);
+}if let Some(rail)=&s.rail{paint(&View::from(rail),&s.appearance);}for b in &s.controls{button(b,&s.appearance,false);}for t in &s.tabs{tab(&t.button,&s.appearance,t.id==s.active);button(&t.close,&s.appearance,t.id==s.active);t.button.set_tooltip_text(Some(&CefString::from(t.data.title.as_str())));}if let Some(a)=&s.address{a.set_font_list(Some(&CefString::from(s.appearance.theme.font())));a.set_background_color(surface);a.apply_text_color(fg,None);}if let Some(n)=&s.notice{button(n,&s.appearance,true);}apply_settings(s); }
 pub(super) fn changed(s: &State) {
     let loads = {
         let mut d = s.borrow_mut();
@@ -141,10 +184,17 @@ pub(super) struct SettingsUi {
     pub site_origin: String,
     pub labels: Vec<(LabelButton, bool)>,
 }
+pub(super) fn spacing(bar:&Panel,p:&Preferences){
+ let d=p.theme.density;
+ let (x,y)=(d.pad(8),d.pad(5));
+ bar.set_insets(Some(&Insets{top:y,bottom:y,left:x,right:x}));
+}
 pub(super) fn paint(view: &View, prefs: &Preferences) {
     if view.as_browser_view().is_some() { return; }
     view.set_background_color(colors(prefs).0);
     if let Some(panel) = view.as_panel() {
+        if panel.id()==7699{spacing(&panel,prefs);}
+        if panel.id()==7698{let n=prefs.theme.density.pad(24);panel.set_insets(Some(&Insets{left:n,right:n,top:n,bottom:n}));}
         for i in 0..panel.child_view_count() {
             if let Some(child) = panel.child_view_at(i as i32) { paint(&child, prefs); }
         }
@@ -153,15 +203,15 @@ pub(super) fn paint(view: &View, prefs: &Preferences) {
     } else if let Some(button_) = view.as_button().and_then(|b| b.as_label_button()) {
         button(&button_, prefs, false);
     } else if let Some(field) = view.as_textfield() {
-        field.apply_text_color(colors(prefs).1, None);
+        field.set_font_list(Some(&CefString::from(prefs.theme.font())));field.apply_text_color(colors(prefs).1, None);
     }
 }
 pub(super) fn apply_settings(s: &Shell) {
     let ui=&s.settings_ui;
-    if let Some(panel)=&ui.panel { paint(&View::from(panel), &s.appearance); }
+    if let Some(panel)=&ui.panel { paint(&View::from(panel), &s.appearance);self::panel(&View::from(panel),&s.appearance); }
     for (i,b) in ui.nav.iter().enumerate(){button(b,&s.appearance,i==ui.section);icon(s,Slot::Nav(i),b,[I::Palette,I::Tab,I::Search,I::Data,I::Download,I::Info,I::Shield,I::Key][i],i==ui.section,true);let text=CefString::from(&b.text()).to_string();b.set_accessible_name(Some(&CefString::from(format!("{text}{}",if i==ui.section{" · выбрано"}else{""}).as_str())));}
     for (i,b) in ui.controls.iter().enumerate() {
-        let selected=match b.id(){28=>!s.appearance.light,29=>s.appearance.light,52=>s.appearance.mascots==0,46..=48=>s.appearance.mascots==(b.id()-45)as u8,49=>s.engine=="google",50=>s.engine=="yandex",31=>s.appearance.decor,power_state::AUTO=>s.profile_settings.auto_eco_on_battery,lite_home::TOGGLE=>s.appearance.lite_home,_=>false};
+        let selected=match b.id(){28=>s.appearance.theme.index()==0,29=>s.appearance.theme.index()==1,52=>s.appearance.mascots==0,46..=48=>s.appearance.mascots==(b.id()-45)as u8,49=>s.engine=="google",50=>s.engine=="yandex",7700=>s.engine=="duckduckgo",31=>s.appearance.decor,power_state::AUTO=>s.profile_settings.auto_eco_on_battery,lite_home::TOGGLE=>s.appearance.lite_home,_=>false};
         button(b,&s.appearance,selected);
         let glyph=match b.id(){28|29=>Some(I::Palette),41|4=>Some(I::Tab),49|50=>Some(I::Search),31=>Some(I::Data),_=>None};if let Some(name)=glyph{icon(s,Slot::Setting(i),b,name,selected,true);}
         if b.id() == power_state::AUTO {
@@ -176,8 +226,8 @@ pub(super) fn apply_settings(s: &Shell) {
         b.set_accessible_name(Some(&CefString::from(format!("{text}{}",if selected{" · выбрано"}else{""}).as_str())));
     }
     for (b,heading) in &ui.labels {
-        b.set_font_list(Some(&CefString::from(if *heading{"Segoe UI, 26px"}else{"Segoe UI Variable, Segoe UI, 13px"})));
-        b.set_text_color(ButtonState::DISABLED,if *heading{colors(&s.appearance).1}else if s.appearance.light{0xff64616d}else{0xffaaa9b5});
+        b.set_font_list(Some(&CefString::from(if s.appearance.theme.pixel(){"Consolas, 14px"}else if *heading{"Segoe UI, 26px"}else{s.appearance.theme.font()})));
+        b.set_text_color(ButtonState::DISABLED,if *heading{colors(&s.appearance).1}else{s.appearance.theme.muted()});
     }
 }
 pub(super) fn settings_label(s:&State,body:&Panel,text:&str,heading:bool,labels:&mut Vec<(LabelButton,bool)>) {
@@ -206,10 +256,11 @@ pub(super) fn settings_section(s:&State,section:usize) {
                 settings_actions(s,&body,&[(power_state::AUTO,"Авто Eco на батарее")],&mut controls);
             }
             settings_label(s,&body,"Цветовая тема браузера",false,&mut labels);
-            settings_actions(s,&body,&[(28,"Тёмная тема"),(29,"Светлая тема")],&mut controls);
+            settings_actions(s,&body,&[(28,"Тёмная тема"),(29,"Светлая тема"),(7606,"Тема…")],&mut controls);
             settings_label(s,&body,"Масштаб интерфейса — по настройкам Windows",false,&mut labels);
             settings_label(s,&body,"Масштаб страницы изменяется отдельно от интерфейса",false,&mut labels);
-            settings_actions(s,&body,&[(79,"Сцены и виджеты…")],&mut controls);
+            settings_actions(s,&body,&[(79,"Сцены и виджеты…"),(7900,"Обход ТСПУ · SOCKS5")],&mut controls);
+            if !s.borrow().private { settings_actions(s,&body,&[(7901,"Обход ТСПУ · zapret")],&mut controls); }
         },
         1=>{
             settings_label(s,&body,"Маскоты отображаются только на новой вкладке",false,&mut labels);
@@ -224,8 +275,8 @@ pub(super) fn settings_section(s:&State,section:usize) {
         },
         2=>{
             settings_label(s,&body,"Поисковая система по умолчанию",false,&mut labels);
-            settings_actions(s,&body,&[(49,"Google"),(50,"Яндекс")],&mut controls);
-            settings_label(s,&body,"g запрос — Google    /    y запрос — Яндекс",false,&mut labels);
+            settings_actions(s,&body,&[(49,"Google"),(50,"Яндекс"),(7700,"DuckDuckGo")],&mut controls);
+            settings_label(s,&body,"g запрос — Google    /    y запрос — Яндекс    /    d запрос — DuckDuckGo",false,&mut labels);
             settings_label(s,&body,"Команды работают в адресной строке и новой вкладке",false,&mut labels);
         },
         3=>{
@@ -258,15 +309,15 @@ wrap_panel_delegate!{struct SettingsBody{}impl ViewDelegate{fn preferred_size(&s
 pub(super) fn mount_settings(s:&State){
     if s.borrow().settings_ui.panel.is_some(){return}
     let Some(content)=s.borrow().content.clone()else{return};
-    let mut delegate=SettingsRoot::new();let root=panel_create(Some(&mut delegate)).unwrap();
-    let mut config=box_settings(true);config.inside_border_insets=Insets{top:24,left:24,right:24,bottom:24};config.between_child_spacing=24;
+    let mut delegate=SettingsRoot::new();let frame=panel_create(Some(&mut delegate)).unwrap();let root=inner(&frame);
+    let mut config=box_settings(true);root.set_id(7698);config.between_child_spacing=24;
     let row=root.set_to_box_layout(Some(&config)).unwrap();
     let mut d=SettingsNav::new();let nav=panel_create(Some(&mut d)).unwrap();nav.set_to_box_layout(Some(&box_settings(false)));let mut buttons=vec![];
     for (i,t) in ["Оформление","Новая вкладка","Поиск","Мои данные","Загрузки","О браузере","Данные сайтов","Пароли и импорт"].iter().enumerate(){let mut d=Control::new(s.clone(),if i==7{66}else if i==6{54}else{40+i as i32});let b=label_button_create(Some(&mut d),Some(&CefString::from(*t))).unwrap();b.set_id(if i==7{66}else if i==6{54}else{40+i as i32});b.set_accessible_name(Some(&CefString::from(*t)));nav.add_child_view(Some(&mut View::from(&b)));buttons.push(b);}
     let mut d=SettingsBody::new();let body=panel_create(Some(&mut d)).unwrap();body.set_to_box_layout(Some(&box_settings(false)));
     root.add_child_view(Some(&mut View::from(&nav)));root.add_child_view(Some(&mut View::from(&body)));row.set_flex_for_view(Some(&mut View::from(&body)),1);
-    content.add_child_view(Some(&mut View::from(&root)));
-    {let mut d=s.borrow_mut();d.settings_ui.panel=Some(root);d.settings_ui.body=Some(body);d.icon_cache.forget_group(|k|matches!(k,Slot::Nav(_)));d.settings_ui.nav=buttons;}
+    content.add_child_view(Some(&mut View::from(&frame)));
+    {let mut d=s.borrow_mut();d.settings_ui.panel=Some(frame);d.settings_ui.body=Some(body);d.icon_cache.forget_group(|k|matches!(k,Slot::Nav(_)));d.settings_ui.nav=buttons;}
     let section=s.borrow().settings_ui.section;settings_section(s,section);
 }
 pub(super) fn show(s:&State){
@@ -278,14 +329,14 @@ pub(super) fn show(s:&State){
 }
 pub(super) fn close(s:&State){let(content,panel)={let mut d=s.borrow_mut();let panel=d.settings_ui.panel.take();d.settings_ui=SettingsUi::default();(d.content.clone(),panel)};if let(Some(c),Some(p))=(content,panel){c.remove_child_view(Some(&mut View::from(&p)));}}
 pub(super) fn command(s:&State,c:i32){match c{
-    27=>show(s),28=>{s.borrow_mut().appearance.light=false;changed(s)},29=>{s.borrow_mut().appearance.light=true;changed(s)},
+    27=>show(s),28|29=>theme_ui::apply(s,theme::Theme::preset((c-28) as usize)),
     30=>{let n=s.borrow().appearance.mascots;s.borrow_mut().appearance.mascots=(n+1)%4;changed(s)},
     31=>{let v=s.borrow().appearance.decor;s.borrow_mut().appearance.decor=!v;changed(s)},32=>action(s,5),
     33=>{let id=s.borrow().tabs.iter().find(|t|t.data.url==SETTINGS_URL).map(|t|t.id);if let Some(id)=id{close_tab(s,id);}},
     79=>{if s.borrow().private{return}let url=format!("{}&personalize=1",lite_home::variant(&s.borrow().home,false));new_tab(s,SavedTab{ group_id:None, pinned:false,url,title:"Оформление главной".into()},true);},
     40..=45=>settings_section(s,(c-40)as usize),
     46..=48=>{s.borrow_mut().appearance.mascots=(c-45)as u8;changed(s)},
-    49|50=>{s.borrow_mut().engine=if c==49{"google"}else{"yandex"}.into();changed(s)},
+    49|50=>set_engine(s,if c==49{"google"}else{"yandex"}),
     51=>confirm_history(s),52=>{s.borrow_mut().appearance.mascots=0;changed(s)},_=>{}
 }}
 

@@ -3,6 +3,10 @@ use super::super::resource_monitor::MemoryPressure;
 use super::resource_panel_data as data;
 use super::*;
 use std::cell::Cell;
+#[path="row_drag.rs"] mod row_drag;
+#[cfg(windows)] #[path="resource_drag.rs"] mod resource_drag;
+pub(super) fn install_drag(s:&State,w:&Window){#[cfg(windows)] resource_drag::install(s,w);}
+
 
 #[derive(Clone)]
 struct Row {
@@ -14,9 +18,13 @@ struct Row {
 }
 #[derive(Clone)]
 pub(super) struct Dock {
+    highlight: Shared<Cell<Option<(u64,Option<u64>)>>>,
     pub panel: Panel,
     body: Panel,
     height: Shared<Cell<i32>>,
+    charts: Shared<Vec<LabelButton>>,
+    captions: Shared<Vec<LabelButton>>,
+    drawn: Shared<RefCell<Option<Charts>>>,
     labels: Shared<Vec<LabelButton>>,
     rows: Shared<Vec<Row>>,
     budget: Textfield,
@@ -26,6 +34,7 @@ pub(super) struct Dock {
     release: LabelButton,
     eco: LabelButton,
     game: LabelButton,
+    bypass: Shared<BypassStrip>,
     profiles: LabelButton,
     dashboard: ScrollView,
     picker: ScrollView,
@@ -106,9 +115,19 @@ wrap_task! {struct ReleaseOne{state:Weak<RefCell<Shell>>,id:u64}impl Task{fn exe
         if s.borrow().resource_panel.is_some(){discard_dialog::request(&s,self.id);refresh(&s);}
     }
 }}}
-wrap_button_delegate! {struct RowAction{state:Weak<RefCell<Shell>>,id:Shared<Cell<u64>>}
+wrap_button_delegate! {struct RowAction{state:Weak<RefCell<Shell>>,id:Shared<Cell<u64>>,title:LabelButton,memory:LabelButton}
 impl ViewDelegate{fn preferred_size(&self,_view:Option<&mut View>)->Size{Size{width:109,height:30}}}
-impl ButtonDelegate{fn on_button_pressed(&self,_view:Option<&mut Button>){
+impl ButtonDelegate{
+ fn on_button_state_changed(&self,button:Option<&mut Button>){
+    let (Some(b),Some(s))=(button,self.state.upgrade()) else{return};
+    let Ok(d)=s.try_borrow() else{return};
+    let (bg,_,surface,_)=design::colors(&d.appearance);
+    drop(d);
+    let color=if matches!(b.state(),ButtonState::HOVERED|ButtonState::PRESSED){surface}else{bg};
+    self.title.set_background_color(color);
+    self.memory.set_background_color(color);
+ }
+ fn on_button_pressed(&self,_view:Option<&mut Button>){
     let mut task=ReleaseOne::new(self.state.clone(),self.id.get());
     post_task(ThreadId::UI,Some(&mut task));
 }}}
@@ -137,6 +156,52 @@ fn line(host: &Panel, h: i32) -> Panel {
     bar
 }
 
+#[derive(PartialEq)]
+struct Charts {
+    pct:[Option<u64>;3],
+    history:Vec<u64>,
+    bg:u32,
+    fg:u32,
+    accent:u32,
+    light:bool,
+    high:u64,
+}
+fn plot(b:&LabelButton,w:i32,h:i32,draw:impl Fn(usize)->Vec<u8>){
+    let Some(mut img)=image_create() else{return};
+    for scale in [1,2]{
+        let pixels=draw(scale as usize);
+        if img.add_bitmap(scale as f32,w*scale,h*scale,ColorType::BGRA_8888,AlphaType::OPAQUE,Some(&pixels))==0{return}
+    }
+    b.set_image(ButtonState::DISABLED,Some(&mut img));
+    diagnostics::hit::cef_set_image_count();
+}
+fn draw_charts(dock:&Dock,c:Charts){
+    if dock.drawn.borrow().as_ref()==Some(&c){return}
+    let colors=if c.light{[0xff126e56,c.accent,0xff385eac]}else{[0xff62dbb3,c.accent,0xff91b9ff]};
+    let hints=[format!("Память браузера относительно порога High ({})",data::bytes(c.high)),
+        "Загруженные вкладки от общего числа".into(),
+        "Доля процесса GPU в памяти браузера. Это не загрузка видеокарты.".into()];
+    for i in 0..3{
+        let b=&dock.charts[i];
+        let label=&dock.captions[i];
+        let num=c.pct[i].map_or_else(||"—".to_owned(),|n|format!("{n}%"));
+        let txt=format!("{}  {num}",["ОЗУ / High","Вкладки","Доля GPU"][i]);
+        for item in [b,label]{
+            item.set_background_color(c.bg);
+            item.set_tooltip_text(Some(&CefString::from(hints[i].as_str())));
+            item.set_accessible_name(Some(&CefString::from(txt.as_str())));
+        }
+        label.set_text_color(ButtonState::DISABLED,c.fg);
+        text(label,&txt);
+        plot(b,70,70,|s|data::ring(s,c.pct[i],c.bg,c.fg,colors[i],i));
+    }
+    let spark=&dock.charts[3];
+    spark.set_background_color(c.bg);
+    spark.set_tooltip_text(Some(&CefString::from("Память · до 36 последних замеров · шкала от нуля до пика графика")));
+    plot(spark,312,42,|s|data::trend(s,&c.history,c.bg,c.accent));
+    *dock.drawn.borrow_mut()=Some(c);
+}
+
 pub(super) fn show(s: &State) {
     if s.borrow().resource_panel.is_some() {
         close(s);
@@ -149,7 +214,8 @@ pub(super) fn show(s: &State) {
         return;
     };
     let mut delegate = DockSize::new();
-    let panel = panel_create(Some(&mut delegate)).unwrap();
+    let frame = panel_create(Some(&mut delegate)).unwrap();
+    let panel=design::inner(&frame);
     let mut settings = box_settings(false);
     settings.inside_border_insets = Insets {
         top: 8,
@@ -167,7 +233,7 @@ pub(super) fn show(s: &State) {
     }));
     close.set_accessible_name(Some(&CefString::from("Закрыть ресурсы")));
     let editor = line(&panel, 46);
-    let budget_title = button(s, &editor, 0, "Лимит, МБ", false);
+    let budget_title = button(s, &editor, 0, "Лимит, МБ", true);
     budget_title.set_minimum_size(Some(&Size { width: 90, height: 30 }));
     let budget = textfield_create(None).unwrap();
     budget.set_accessible_name(Some(&CefString::from("Бюджет памяти в МБ, 0 выключает лимит")));
@@ -175,7 +241,7 @@ pub(super) fn show(s: &State) {
     budget.set_text(Some(&CefString::from(mb.to_string().as_str())));
     editor.add_child_view(Some(&mut View::from(&budget)));
     if let Some(layout) = editor.get_layout().and_then(|l| l.as_box_layout()) {
-        layout.set_flex_for_view(Some(&mut View::from(&budget)), 1);
+        layout.set_flex_for_view(Some(&mut View::from(&budget)), 2);
     }
     let budget_apply = button(s, &editor, memory_budget::APPLY, "Применить", false);
     budget_apply.set_minimum_size(Some(&Size { width: 106, height: 30 }));
@@ -187,20 +253,30 @@ pub(super) fn show(s: &State) {
     let summary = line(&body, 44);
     labels.push(button(s, &summary, 0, "", true));
     labels.push(button(s, &summary, 0, "", true));
-    for _ in 0..7 {
+    let circles=line(&body,84);
+    let names=line(&body,34);
+    let mut charts=Vec::new();
+    let mut captions=Vec::new();
+    for _ in 0..3 {
+        charts.push(button(s,&circles,0,"",true));
+        captions.push(button(s,&names,0,"",true));
+    }
+    charts.push(button(s,&line(&body,54),0,"",true));
+    for b in charts.iter().chain(&captions){b.set_horizontal_alignment(HorizontalAlignment::CENTER);}
+    for _ in 0..9 {
         labels.push(button(s, &line(&body, 36), 0, "", true));
     }
     let mut rows = Vec::new();
     for _ in 0..32 {
         let bar = line(&body, 42);
         let title = button(s, &bar, 0, "", true);
-        let memory = button(s, &bar, 0, "", false);
+        let memory = button(s, &bar, 0, "", true);
         memory.set_minimum_size(Some(&Size {
             width: 94,
             height: 30,
         }));
         let id = Shared::new(Cell::new(0));
-        let mut handler = RowAction::new(Shared::downgrade(s), id.clone());
+        let mut handler = RowAction::new(Shared::downgrade(s), id.clone(), title.clone(), memory.clone());
         let action = label_button_create(Some(&mut handler), None).unwrap();
         add(&bar, &action, false);
         rows.push(Row {
@@ -234,13 +310,18 @@ pub(super) fn show(s: &State) {
     root.set_flex_for_view(Some(&mut View::from(&picker)), 1);
     let game = button(s, &line(&panel, 38), 7110, "Game Mode OFF", true);
     let eco = button(s, &line(&panel, 38), power_state::TOGGLE, "Eco Mode OFF", true);
+    let bypass = BypassStrip::create(s,&line(&panel,40));
     let footer = line(&panel, 48);
     let release = button(s, &footer, 7102, "Освободить память", true);
     let profiles = button(s, &footer, 7103, "Профили ресурсов", true);
     s.borrow_mut().resource_panel = Some(Dock {
-        panel: panel.clone(),
+        highlight: Default::default(),
+        panel: frame.clone(),
         body,
         height,
+        charts:Shared::new(charts),
+        captions:Shared::new(captions),
+        drawn:Shared::new(RefCell::new(None)),
         labels: Shared::new(labels),
         rows: Shared::new(rows),
         budget,
@@ -251,6 +332,7 @@ pub(super) fn show(s: &State) {
         profiles,
         eco,
         game,
+        bypass: bypass.clone(),
         dashboard: scroll,
         picker,
         choices: Shared::new(choices),
@@ -263,8 +345,9 @@ pub(super) fn show(s: &State) {
         failed: 0,
         batch: false,
     });
-    host.add_child_view(Some(&mut View::from(&panel)));
+    host.add_child_view(Some(&mut View::from(&frame)));
     diagnostics::hit::resource_panel_opened_count();
+    update_strip(s,&bypass);
     refresh(s);
     layout(s);
 }
@@ -361,7 +444,7 @@ pub(super) fn choose(s: &State, cmd: i32) {
             7108 => {
                 let Some(next) = p.draft else { return };
                 let mut cfg = d.profile_settings;
-                cfg.active = next;
+                cfg.select(next);
                 if !d.private && cfg.save(&d.profile).is_err() {
                     d.resource_panel.as_mut().unwrap().message =
                         Some("Ошибка записи profiles.json".into());
@@ -467,7 +550,7 @@ pub(super) fn refresh(s: &State) {
         let valid = sample.filter(|x| !x.partial);
         let prefs = d.appearance.clone();
         let (badge, color) = if valid.is_some() {
-            data::pressure(d.resources.latest_pressure(), prefs.light)
+            data::pressure(d.resources.latest_pressure(), prefs.theme.light())
         } else {
             ("● н/д", design::colors(&prefs).1)
         };
@@ -480,9 +563,18 @@ pub(super) fn refresh(s: &State) {
             "MayerSttly · Ресурсы".to_string(),
             format!("Память   {mem}"),
             badge.into(),
-            format!("Загружено  {loaded} / {total}     Выгружено  {gone}     CPU  н/д"),
-            "Действия Governor   ·   UTC".into(),
+            data::history_line(d.resources.peak_private(), d.resources.average_private_last(6)),
+            valid.map(|x| data::processes(x.renderer_count, x.timestamp_ms)).unwrap_or_else(|| "Процессы · нет полного замера".into()),
+            format!("Загружено  {loaded} / {total}     Выгружено  {gone}"),
+            "История действий   ·   UTC".into(),
         ];
+        let applied=super::super::resource_profiles::engine_flags::active();
+        let limit=applied.limit;
+        let next=d.profile_settings.renderer_process_limit;
+
+        lines[0]=if !d.private && (limit!=next || applied.cache!=d.profile_settings.disable_bfcache){
+            format!("Ресурсы  ·  ожидается перезапуск")
+        }else{format!("Ресурсы   /   Обзор")};
         for (i, event) in d.resource_events.iter().enumerate() {
             lines.push(event.map(Event::text).unwrap_or_else(|| {
                 if i == 0 {
@@ -539,9 +631,7 @@ pub(super) fn refresh(s: &State) {
                 );
                 let indicator = tabs::indicator(&d, t);
                 let tip = indicator.tip(&name);
-                let mem = if t.lifecycle == Discarded {
-                    indicator.panel_age()
-                } else { mem };
+
                 (t.id, name, mem, label, enabled, tip)
             })
             .collect::<Vec<_>>();
@@ -550,7 +640,7 @@ pub(super) fn refresh(s: &State) {
             *lines.last_mut().unwrap() = if d.private {
                 "Интервал 15 с · только для этого окна"
             } else {
-                "Elevated / High / Critical · интервал 15 с"
+                "Настройки движка применяются при запуске"
             }
             .into();
         }
@@ -568,31 +658,71 @@ pub(super) fn refresh(s: &State) {
     };
     diagnostics::hit::resource_panel_refresh_count();
     let (bg, fg, _, accent) = design::colors(&prefs);
-    dock.panel.set_background_color(bg);
+    design::panel(&View::from(&dock.panel),&prefs);
+    if let Some(inner)=dock.panel.child_view_at(0){inner.set_background_color(bg);}
+    dock.budget.set_font_list(Some(&CefString::from(prefs.theme.font())));
     dock.body.set_background_color(bg);
     design::button(&dock.budget_title, &prefs, false);
     design::button(&dock.budget_apply, &prefs, true);
     design::button(&dock.budget_status, &prefs, false);
     let status_color = if exceeded {
-        if prefs.light { 0xffaa2032 } else { 0xffff8890 }
+        if prefs.theme.light() { 0xffaa2032 } else { 0xffff8890 }
     } else { fg };
     dock.budget_status.set_text_color(ButtonState::DISABLED, status_color);
     text(&dock.budget_status, &budget_info.0);
     let hint = CefString::from(budget_info.1.as_str());
     dock.budget_status.set_tooltip_text(Some(&hint));
     dock.budget_apply.set_tooltip_text(Some(&hint));
+    let charts={
+        let d=s.borrow();
+        let sample=d.resources.latest().filter(|m|!m.partial);
+        let (total,loaded,_)=data::counts(d.tabs.iter().map(|t|t.lifecycle));
+        let high=d.resources.effective_policy().high_private_bytes;
+        let mut history=d.resources.history().iter().rev().take(36).map(|x|x.total_private_bytes).collect::<Vec<_>>();
+        history.reverse();
+        Charts{pct:[sample.and_then(|m|data::percent(m.total_private_bytes,high)),
+            data::percent(loaded as u64,total as u64),
+            sample.and_then(|m|data::percent(m.gpu_process_private_bytes,m.total_private_bytes))],
+            history,bg:design::colors(&prefs).2,fg,accent,light:prefs.theme.light(),high}
+    };
+    for b in dock.captions.iter(){b.set_font_list(Some(&CefString::from(if prefs.theme.pixel(){prefs.theme.font()}else{"Segoe UI Semibold, 12px"})));}
+    draw_charts(&dock,charts);
+    let mut visible_lines = 9;
     for (i, (b, line)) in dock.labels.iter().zip(lines).enumerate() {
         design::button(b, &prefs, false);
         text(b, &line);
+        if matches!(i, 8 | 9) {
+            if let Some(row) = b.parent_view() {
+                row.set_visible((!line.is_empty()).into());
+                if line.is_empty() { visible_lines -= 1; }
+            }
+        }
+        if i==0 {
+            let d=s.borrow();
+            let a=super::super::resource_profiles::engine_flags::active();
+            let pending=d.profile_settings;
+            let yes=|v:bool| if v{"да"}else{"нет"};
+            let mut info=format!("Лимит renderer сейчас {} (0 = авто). BFCache выключен: {}. Prerender выключен: {}.",a.limit,yes(a.cache),yes(a.prerender));
+            if !d.private && (a.limit != pending.renderer_process_limit || a.cache != pending.disable_bfcache) {
+                info.push_str(&format!(" После перезапуска: лимит {}, отключить BFCache и prerender: {}.",pending.renderer_process_limit,yes(pending.disable_bfcache)));
+            }
+            b.set_tooltip_text(Some(&CefString::from(info.as_str())));
+        }
         if i == 2 {
             b.set_text_color(ButtonState::DISABLED, color);
         }
-        if matches!(i, 0 | 1 | 4 | 8) {
-            b.set_text_color(ButtonState::DISABLED, if i == 0 { accent } else { fg });
-            b.set_font_list(Some(&CefString::from(if i == 0 {
-                "Segoe UI Semibold, 18px"
+        if i == 3 {
+            b.set_tooltip_text(Some(&CefString::from("Пик за историю монитора · среднее до 6 последних замеров, включая частичные")));
+        }
+        if matches!(i, 1 | 2 | 6 | 10) {
+            b.set_background_color(design::colors(&prefs).2);
+        }
+        if matches!(i, 0 | 1 | 6 | 10) {
+            b.set_text_color(ButtonState::DISABLED, if matches!(i, 0 | 6 | 10) { accent } else { fg });
+            b.set_font_list(Some(&CefString::from(if prefs.theme.pixel(){prefs.theme.font()}else if i == 0 {
+                "Segoe UI Semibold, 15px"
             } else {
-                "Segoe UI Semibold, 14px"
+                if i == 1 { "Segoe UI Semibold, 17px" } else { "Segoe UI Semibold, 15px" }
             })));
         }
     }
@@ -650,7 +780,7 @@ pub(super) fn refresh(s: &State) {
             }
             text(
                 &group[0],
-                &format!("{}  {}", if selected { "●" } else { "○" }, profile.name()),
+                &format!("{}  {} · Renderer {} · BFCache и prerender выкл", if selected { "●" } else { "○" }, profile.name(),profile.renderer_limit()),
             );
         }
     }
@@ -680,13 +810,15 @@ pub(super) fn refresh(s: &State) {
         })));
     design::button(&dock.profiles, &prefs, false);
     design::button(&dock.close, &prefs, false);
-    dock.height.set(44 + 7 * 36 + 42 * items.len() as i32);
+    dock.height.set(44 + 172 + visible_lines * 36 + 42 * items.len() as i32);
     for (i, row) in dock.rows.iter().enumerate() {
         row.bar.set_visible((i < items.len()).into());
         let Some((id, name, mem, label, enabled, tip)) = items.get(i) else {
             continue;
         };
         row.id.set(*id);
+        row.bar.set_background_color(bg);
+        design::spacing(&row.bar,&prefs);
         design::button(&row.title, &prefs, false);
         row.title.set_text_color(ButtonState::DISABLED, fg);
         text(&row.title, name);
@@ -697,9 +829,102 @@ pub(super) fn refresh(s: &State) {
         design::button(&row.memory, &prefs, false);
         text(&row.memory, mem);
         design::button(&row.action, &prefs, *enabled);
+        if matches!(row.action.state(), ButtonState::HOVERED | ButtonState::PRESSED) {
+            let surface = design::colors(&prefs).2;
+            row.title.set_background_color(surface);
+            row.memory.set_background_color(surface);
+        }
+        if let Some((source,target))=dock.highlight.get(){
+            if source==*id {
+                row.title.set_background_color(accent);
+                row.memory.set_background_color(accent);
+                for b in [&row.title,&row.memory]{b.set_text_color(ButtonState::DISABLED,theme::contrast(accent));}
+            }
+            if target==Some(*id){
+                let down=items.iter().position(|v|v.0==source).is_some_and(|from|from<i);
+                row.bar.set_background_color(accent);
+                let n=if down{2}else{0};
+                row.bar.set_insets(Some(&Insets{left:0,right:0,top:2-n,bottom:n}));
+            }
+        }
         text(&row.action, label);
         row.action.set_enabled((*enabled).into());
     }
     dock.body.invalidate_layout();
     dock.panel.layout();
+}
+
+use data::bypass;
+struct BypassStrip {
+    buttons:[LabelButton;2],
+    previous: RefCell<Option<([bypass::Item;2],u32,u32,bool,String)>>,
+}
+impl BypassStrip {
+    fn create(s:&State,row:&Panel)->Shared<Self>{
+        let buttons=std::array::from_fn(|slot|{
+            let mut handler=OpenBypass::new(Shared::downgrade(s),slot);
+            let b=label_button_create(Some(&mut handler),None).unwrap();
+            b.set_horizontal_alignment(HorizontalAlignment::CENTER);
+            add(row,&b,true);
+            b
+        });
+        Shared::new(Self{buttons,previous:RefCell::new(None)})
+    }
+}
+wrap_button_delegate!{struct OpenBypass{state:Weak<RefCell<Shell>>,slot:usize}
+impl ViewDelegate{fn preferred_size(&self,_v:Option<&mut View>)->Size{Size{width:1,height:30}}}
+impl ButtonDelegate{fn on_button_pressed(&self,_b:Option<&mut Button>){
+    let Some(s)=self.state.upgrade() else{return};
+    let Some(id)=bypass::target(self.slot,s.borrow().private) else{return};
+    let mut task=DeferredControlTask::new(self.state.clone(),id);
+    if post_task(ThreadId::UI,Some(&mut task))!=0 {diagnostics::hit::indicator_click_count();}
+}}}
+wrap_task!{struct RefreshBypass{state:Weak<RefCell<Shell>>,strip:Weak<BypassStrip>}
+impl Task{fn execute(&self){
+    if let (Some(s),Some(strip))=(self.state.upgrade(),self.strip.upgrade()){
+        update_strip(&s,&strip);
+    }
+}}}
+fn update_strip(s:&State,strip:&Shared<BypassStrip>){
+    let (prefs,private,visible)={
+        let d=s.borrow();
+        let Some(dock)=&d.resource_panel else{return};
+        if d.closing||!Shared::ptr_eq(&dock.bypass,strip){return}
+        (d.appearance.clone(),d.private,!d.manual_fullscreen && d.page_fullscreen.is_none())
+    };
+    let mut task=RefreshBypass::new(Shared::downgrade(s),Shared::downgrade(strip));
+    post_delayed_task(ThreadId::UI,Some(&mut task),1000);
+    if !visible{return}
+    let z=zapret::current();
+    let strategy=if z.strategy.is_empty(){&prefs.zapret_strategy}else{&z.strategy};
+    let mut items=[
+        bypass::socks(proxy_ui::active().server().as_deref(),proxy_ui::panel_result()),
+        bypass::winws(z.pid,z.busy,&z.error,strategy),
+    ];
+    if private{items[1].tip.push_str(" · Управление доступно в обычном окне");}
+    let (_,fg,surface,_)=design::colors(&prefs);
+    let light=prefs.theme.light();
+    let font=if prefs.theme.pixel(){prefs.theme.font()}else{"Segoe UI Semibold, 12px"};
+    let key=(items,fg,surface,light,font.to_string());
+    if strip.previous.borrow().as_ref()==Some(&key){return}
+    if strip.previous.borrow().is_none(){diagnostics::hit::indicator_shown_count();}
+    for (i,(b,item)) in strip.buttons.iter().zip(&key.0).enumerate(){
+        use bypass::Tone::*;
+        let color=match item.tone{
+            Off=>prefs.theme.muted(),
+            Checking=>if light{0xff875600}else{0xffffcd73},
+            Ready=>if light{0xff136643}else{0xff61dfac},
+            Error=>if light{0xffa51a30}else{0xffff8890},
+        };
+        design::button(b,&prefs,true);
+        b.set_enabled(bypass::target(i,private).is_some().into());
+        b.set_font_list(Some(&CefString::from(font)));
+        for state in [ButtonState::NORMAL,ButtonState::HOVERED,ButtonState::PRESSED,ButtonState::DISABLED]{
+            b.set_text_color(state,color);
+        }
+        text(b,&item.title);
+        b.set_tooltip_text(Some(&CefString::from(item.tip.as_str())));
+        b.set_accessible_name(Some(&CefString::from(item.tip.as_str())));
+    }
+    *strip.previous.borrow_mut()=Some(key);
 }

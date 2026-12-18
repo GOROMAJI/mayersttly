@@ -164,7 +164,7 @@ try {
     }
     Assert-PlainTree "$PSScriptRoot\assets"
     Copy-Item -LiteralPath 'assets' -Destination $staging -Recurse -Force
-    Copy-Item -LiteralPath 'ENGINE.json','VELOCITY-LICENSE','LICENSE-APACHE','LICENSE-MIT' -Destination $staging
+    Copy-Item -LiteralPath 'ENGINE.json','VELOCITY-LICENSE','LICENSE-APACHE','LICENSE-MIT','NOTICE-RU.txt','Import-Optional.ps1' -Destination $staging
     foreach ($name in 'velocity_cef.exe','velocity_cef.dll','libcef.dll','assets\home.html','assets\dashboard.js','assets\player.js','assets\home-lite.html','assets\quicklinks.js','locales\en-US.pak') {
         Assert-ReleaseFile "$staging\$name"
     }

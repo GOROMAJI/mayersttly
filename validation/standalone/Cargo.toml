@@ -1,0 +1,15 @@
+[package]
+name = "sitecheck84"
+version = "0.1.0"
+edition = "2024"
+[lib]
+path = "tests.rs"
+[dependencies]
+serde_json = "1"
+windows-sys = {version = "0.61", features=["Win32_System_LibraryLoader","Win32_Foundation","Win32_System_Diagnostics_ToolHelp","Win32_System_ProcessStatus","Win32_System_Threading","Wdk_System_Threading","Win32_Security"]}
+
+serde = {version="1", features=["derive"]}
+url = "2.5"
+
+
+[workspace]

@@ -1,8 +1,8 @@
 #ifndef AppVersion
-  #define AppVersion "0.22"
+  #define AppVersion "0.22.1"
 #endif
 #ifndef ProductVersion
-  #define ProductVersion "0.22.0"
+  #define ProductVersion "0.22.1"
 #endif
 
 [Setup]
@@ -26,6 +26,7 @@ PrivilegesRequired=lowest
 ArchitecturesAllowed=x64
 ArchitecturesInstallIn64BitMode=x64
 WizardStyle=modern
+InfoBeforeFile=NOTICE-RU.txt
 MinVersion=10.0
 SetupLogging=yes
 CloseApplications=yes

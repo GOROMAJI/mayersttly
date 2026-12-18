@@ -14,7 +14,7 @@
 [![Tests](https://img.shields.io/badge/tests-216%20passed-brightgreen?style=for-the-badge)]()
 [![Regression](https://img.shields.io/badge/windows%20regression-6%2F6%20PASS-brightgreen?style=for-the-badge)]()
 
-**MayerSttly 0.22.0 · Windows x64 · CEF 158.0.7**
+**MayerSttly 0.22.1 · Windows x64 · CEF 158.0.7**
 
 **[⬇ Скачать последний релиз](https://github.com/GOROMAJI/mayersttly/releases/latest)** ·
 [Установка](INSTALL.md) ·
@@ -26,14 +26,18 @@
 
 ---
 
+## Выпуск 0.22.1
+
+[Обзор функций со скриншотами](docs/0.22.1/RELEASE.md) · [Ответственность и сетевые функции](NOTICE-RU.txt)
+
 ## Скачать и установить
 
 Готовые сборки — на странице [**последнего релиза**](https://github.com/GOROMAJI/mayersttly/releases/latest):
 
 | Файл | Что это |
 |---|---|
-| `MayerSttly-0.22-setup.exe` | Установщик (per-user, **без прав администратора**). Создаёт ярлык в меню «Пуск». |
-| `MayerSttly-0.22-portable-x64.zip` | Portable-версия. Распакуй куда угодно, запусти `Start-Portable.cmd`. |
+| `MayerSttly-0.22.1-setup.exe` | Установщик (per-user, **без прав администратора**). Создаёт ярлык в меню «Пуск». |
+| `MayerSttly-0.22.1-portable-x64.zip` | Portable-версия. Распакуй куда угодно, запусти `Start-Portable.cmd`. |
 
 > ⚠️ **SmartScreen**: установщик не подписан цифровой подписью, поэтому Windows может показать предупреждение. Нажми **More info → Run anyway**.
 
@@ -110,7 +114,7 @@
 ## Что уже есть
 
 - Вкладки, восстановление сессии и отложенная загрузка фоновых вкладок
-- Адресная строка, Google и Яндекс, поиск с префиксами `g` и `y`
+- Адресная строка, Google, Яндекс и DuckDuckGo, поиск с префиксами `g`, `y` и `d`
 - История, закладки и загрузки с выбором пути и отменой
 - Приватные окна с отдельным контекстом в памяти и разрешения сайтов
 - Локальное хранилище паролей Windows DPAPI с явной разблокировкой и заполнением по команде пользователя

@@ -208,11 +208,12 @@ impl WindowDelegate{
  w.set_title(Some(&CefString::from("Палитра команд")));
  w.set_background_color(bg);
  let mut layout=box_settings(false);
- layout.inside_border_insets=Insets{top:10,left:12,right:12,bottom:10};
+ layout.inside_border_insets=Insets{top:prefs.theme.density.pad(10),left:prefs.theme.density.pad(8),right:prefs.theme.density.pad(8),bottom:prefs.theme.density.pad(10)};
+ layout.between_child_spacing=2;
  w.set_to_box_layout(Some(&layout));
  let mut delegate=Search::new(Shared::downgrade(&self.ui));
  let field=textfield_create(Some(&mut delegate)).unwrap();
- field.set_placeholder_text(Some(&CefString::from("Поиск команд…")));
+ field.set_font_list(Some(&CefString::from(prefs.theme.font())));field.set_placeholder_text(Some(&CefString::from("Поиск команд…")));
  field.set_accessible_name(Some(&CefString::from("Поиск команд")));
  w.add_child_view(Some(&mut View::from(&field)));
  self.ui.borrow_mut().field=Some(field.clone());
