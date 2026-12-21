@@ -20,7 +20,7 @@ fn message(owner: Owner, text: &str, flags: u32) -> i32 {
 fn choose(owner: Owner, export: bool, date: &str) -> Result<Option<PathBuf>, String> {
     let mut buf = vec![0u16; 32768];
     if export {
-        let name = format!("mayersttly-profile-0.22.1-{}.zip", date.replace(':', ""));
+        let name = format!("mayersttly-profile-{}-{}.zip", env!("CARGO_PKG_VERSION"), date.replace(':', ""));
         for (a, b) in buf.iter_mut().zip(name.encode_utf16()) {
             *a = b
         }
@@ -138,7 +138,7 @@ fn transfer(s: &State, export: bool, owner: Owner) -> Result<(), String> {
             "выключен".into()
         };
         let text = format!(
-            "MayerSttly 0.22.1 · формат 1 · {}\nЗакладки: {}   Вкладки: {}   Группы: {}\nПрофиль: {:?}   Тема: {:?}\nSOCKS5: {}\nИзоляция сайтов: {}\nZapret: {} · {}\n\nИмпорт перезапишет настройки, закладки и сессию при выходе из браузера. Местная история и загрузки сохранятся.\n\nИспользуйте только доверенный архив. Продолжить?",
+            "MayerSttly · формат 1 · {}\nЗакладки: {}   Вкладки: {}   Группы: {}\nПрофиль: {:?}   Тема: {:?}\nSOCKS5: {}\nИзоляция сайтов: {}\nZapret: {} · {}\n\nИмпорт перезапишет настройки, закладки и сессию при выходе из браузера. Местная история и загрузки сохранятся.\n\nИспользуйте только доверенный архив. Продолжить?",
             pack.date,
             pack.marks.len(),
             pack.session.tabs.len(),

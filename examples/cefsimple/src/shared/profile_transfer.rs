@@ -12,7 +12,9 @@ type Result<T> = std::result::Result<T, String>;
 fn invalid<T>() -> Result<T> {
     Err("Неверный или несовместимый ZIP профиля MayerSttly v1".into())
 }
-const INFO:&[u8]="MayerSttly 0.22.1 / v1. Закладки, настройки и открытые вкладки. Нет истории, паролей, cookies и загрузок. Архив не зашифрован. Храните его в безопасном месте.".as_bytes();
+fn info(version: &str) -> String {
+    format!("MayerSttly {version} / v1. Закладки, настройки и открытые вкладки. Нет истории, паролей, cookies и загрузок. Архив не зашифрован. Храните его в безопасном месте.")
+}
 const EXCLUDES: [&str; 8] = [
     "history",
     "downloads",
@@ -44,7 +46,7 @@ pub(super) struct Package {
     pub date: String,
 }
 fn manifest(date: &str) -> Value {
-    json!({"version":1,"app_version":"0.22.1","exported_at":date,"includes":INCLUDES,"excludes":EXCLUDES})
+    json!({"version":1,"app_version":env!("CARGO_PKG_VERSION"),"exported_at":date,"includes":INCLUDES,"excludes":EXCLUDES})
 }
 pub(super) fn iso(seconds: u64) -> String {
     let mut days = seconds / 86400;
@@ -167,7 +169,7 @@ impl Package {
             t.url = clean;
         }
         let root = format!(
-            "mayersttly-profile-0.22.1-{}",
+            "mayersttly-profile-{}-{}", env!("CARGO_PKG_VERSION"),
             self.date.replace([':', '-'], "")
         );
         let out = zip::encode(
@@ -180,7 +182,7 @@ impl Package {
                     bookmarks: self.marks,
                 })?,
                 &bytes(&self.session)?,
-                INFO,
+                info(env!("CARGO_PKG_VERSION")).as_bytes(),
             ],
         )?;
         Self::inspect(&out)?;
@@ -190,6 +192,12 @@ impl Package {
         let a = zip::decode(raw)?;
         let m: Value = typed(a[0])?;
         let date = m["exported_at"].as_str().unwrap_or("");
+        let version = m["app_version"].as_str().unwrap_or("");
+        let mut expected = manifest(date);
+        // Task 46 and 0.23.0 both wrote 0.22.1 into v1 archives.
+        if version == "0.22.1" {
+            expected["app_version"] = json!(version);
+        }
         if date.len() != 20
             || !date.bytes().zip(b"0000-00-00T00:00:00Z").all(|(c, &p)| {
                 if p == b'0' {
@@ -198,8 +206,8 @@ impl Package {
                     c == p
                 }
             })
-            || m != manifest(date)
-            || a[5] != INFO
+            || m != expected
+            || a[5] != info(version).as_bytes()
             || a[1].len() >= 4096
             || a[2].len() > 4096
             || a[3].len() >= 8 * MB
@@ -389,6 +397,28 @@ mod tests {
     fn date() {
         assert_eq!(iso(1704067200), "2024-01-01T00:00:00Z");
         assert_eq!(iso(1709164800), "2024-02-29T00:00:00Z")
+    }
+    #[test]
+    fn current_archive_version() {
+        let raw = archive();
+        let parts = zip::decode(&raw).unwrap();
+        let m: Value = typed(parts[0]).unwrap();
+        assert_eq!(m["app_version"], env!("CARGO_PKG_VERSION"));
+        assert_eq!(parts[5], info(env!("CARGO_PKG_VERSION")).as_bytes());
+    }
+    #[test]
+    fn legacy_zip_and_mismatched_metadata() {
+        let raw = archive();
+        let mut parts = zip::decode(&raw).unwrap();
+        let mut m: Value = typed(parts[0]).unwrap();
+        m["app_version"] = json!("0.22.1");
+        let meta = bytes(&m).unwrap();
+        let old = info("0.22.1");
+        parts[0] = &meta;
+        let encode = |files: &[&[u8]]| zip::encode("mayersttly-profile-0.22.1-20241231", files).unwrap();
+        assert!(Package::inspect(&encode(&parts)).is_err());
+        parts[5] = old.as_bytes();
+        assert!(Package::inspect(&encode(&parts)).is_ok());
     }
     #[test]
     fn valid_zip() {
