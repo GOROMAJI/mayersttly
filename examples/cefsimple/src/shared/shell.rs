@@ -39,6 +39,12 @@ mod sleeping_tabs;
 mod palette_model;
 #[path="lite_home.rs"]
 mod lite_home;
+#[path="updates.rs"] mod updates;
+#[path="update_ui.rs"] mod update_ui;
+pub(super) fn isolation_requested(profile:&std::path::Path)->bool {
+    lite_home::read(profile).disable_site_isolation
+}
+#[path="isolation_ui.rs"] mod isolation_ui;
 #[path="zapret.rs"] mod zapret;
 #[path="zapret_ui.rs"] mod zapret_ui;
 #[path="proxy_ui.rs"] pub(super) mod proxy_ui;
@@ -46,6 +52,18 @@ use lite_home::theme;
 #[path="theme_ui.rs"] mod theme_ui;
 #[path="command_palette.rs"]
 mod command_palette;
+#[path="profile_transfer.rs"] mod profile_transfer;
+#[path="profile_ui.rs"] mod profile_ui;
+pub(super) fn finish_import(){profile_ui::finish();}
+#[path="loading_model.rs"] mod loading_model;
+#[path="loading_ui.rs"] mod loading_ui;
+#[path="split.rs"] mod split;
+#[path="vertical.rs"] mod vertical;
+#[path="notes.rs"] mod notes;
+
+#[path="wave_data.rs"] mod wave_data;
+#[path="wave.rs"] mod wave;
+#[path="coding.rs"] mod coding;
 #[path="game_control.rs"]
 mod game_control;
 #[path="game_mode.rs"]
@@ -144,6 +162,7 @@ pub(super) struct Shell {
     clear_window: Option<Window>,
 
     address: Option<Textfield>,
+    updates: update_ui::Updater,
     controls: Vec<LabelButton>,
     tabs: Vec<Tab>,
     active: u64,
@@ -152,6 +171,11 @@ pub(super) struct Shell {
     profile: PathBuf,
     home: String,
     palette: Option<Window>,
+    vertical:Option<vertical::Dock>,
+    split:Option<[u64;2]>, last_tab:Option<u64>,
+    notes:Option<notes::Dock>,
+    coding: Option<Window>,
+    progress: loading_ui::Progress,
     resource_panel: Option<resource_panel::Dock>,
     resource_events: [Option<resource_panel::Event>;3],
     library: library::Library,
@@ -394,12 +418,14 @@ fn flush_ui(s: &State) {
             if t.lifecycle == TabLifecycle::Discarded { batch.mark_tab_changed(t.id); }
         }
     }
+    let update_rail=batch.active_tab||!batch.changed_tabs.is_empty()||batch.theme;
     if batch.active_tab {
         refresh_active(s, &batch.changed_tabs);
     }
     for id in batch.changed_tabs {
         refresh_tab(s, id, batch.active_tab);
     }
+    if update_rail&&!batch.layout{vertical::update(s);}
     if batch.address {
         refresh_address(s);
     }
@@ -408,8 +434,10 @@ fn flush_ui(s: &State) {
     }
     if batch.layout {
         refresh_layout(s);
+        if !batch.navigation {loading_ui::sync(s);}
     }
     if s.borrow().resource_panel.is_some(){resource_panel::refresh(s);}
+    split::validate(s);
     s.borrow_mut().ui.running = false;
     schedule_ui(s);
 }
@@ -564,7 +592,7 @@ fn refresh_active(s: &State, ids: &[u64]) {
             ids.iter()
                 .filter_map(|id| {
                     let t = d.tabs.iter().find(|t| t.id == *id)?;
-                    Some((t.view.clone()?, *id == d.active))
+                    Some((t.view.clone()?, *id == d.active || d.split.is_some_and(|p|p.contains(id))))
                 })
                 .collect::<Vec<_>>(),
             d.settings_ui.panel.clone(),
@@ -620,6 +648,7 @@ fn refresh_tab(s: &State, id: u64, restyle:bool) {
         false,
         false,
     );
+    let loading_icon = s.borrow().progress.loads.icon(id);
     let name = title
         .chars()
         .take(if pinned { 12 } else { 24 })
@@ -649,7 +678,7 @@ fn refresh_tab(s: &State, id: u64, restyle:bool) {
         &button,
         &format!(
             "{}{}",
-            indicator.prefix(active),
+            format_args!("{}{}",loading_icon,indicator.prefix(active)),
             name
         ),
     );
@@ -726,6 +755,7 @@ fn refresh_address(s: &State) {
     }
 }
 fn refresh_navigation(s: &State) {
+    loading_ui::sync(s);
     diagnostics::hit::refresh_navigation_count();
     let (buttons, cache, light) = {
         let d = s.borrow();
@@ -800,8 +830,9 @@ fn layout(s: &State) {
     let resources=s.borrow().resource_panel.as_ref().map(|p|p.panel.clone());
     if let Some(panel)=resources{visible(&View::from(&panel),!fullscreen);}
     if let Some(rail)=rail{visible(&View::from(&rail),!fullscreen);}
-    for bar in bars {
-        visible(&View::from(&bar), !fullscreen);
+    let side=vertical::sync(s,fullscreen);
+    for (i,bar) in bars.into_iter().enumerate() {
+        visible(&View::from(&bar), !fullscreen && (i!=0 || !side));
     }
     if let Some(n) = notice {
         visible(&View::from(&n), show_notice && !fullscreen);
@@ -929,6 +960,7 @@ fn activate(s: &State, id: u64) {
         let previous = d.groups.active.clone();
         departure = d.groups.remember(key,id).then_some(previous);
         d.ui.dirty.layout |= departure.is_some();
+        if old!=id{d.last_tab=Some(old);}
         d.active=id;
         d.governor.touch(id);
         diagnostics::set_governor_recent_tabs_len(d.governor.recent_tabs.active_count());
@@ -1225,6 +1257,7 @@ fn finish_discard(s: &State, id: u64) {
     }
 }
 fn remove_tab(s: &State, id: u64) {
+    loading_ui::cancel(s,id);
     let exit = s.borrow().page_fullscreen == Some(id);
     if exit {
         leave_fullscreen(s);
@@ -1351,6 +1384,12 @@ fn action(s: &State, command: i32) {
         7110 => game_control::update(s, power_state::Event::ToggleGame),
         power_state::TOGGLE => game_control::update(s, power_state::Event::ToggleEco),
         power_state::AUTO => game_control::setting(s),
+        9548|9648=>wave::capture(s,command==9648),
+        9547=>wave::reader(s),
+        9553=>notes::toggle(s),
+        9550=>vertical::toggle(s),
+        9549=>split::toggle(s),
+        9545=>coding::open(s),
         group_data::OPEN=>groups_ui::open(s,None),
         7100=>resource_panel::show(s),
         7101=>resource_panel::close(s),
@@ -1396,6 +1435,8 @@ fn action(s: &State, command: i32) {
             }
             if let Some(b) = current(s) {
                 if b.is_loading() != 0 {
+                    let id=s.borrow().active;
+                    loading_ui::cancel(s,id);
                     b.stop_load()
                 } else {
                     b.reload()
@@ -1415,6 +1456,10 @@ fn action(s: &State, command: i32) {
             let next=search_engine::next(&s.borrow().engine);
             set_engine(s,next);
         }
+        7930=>design::settings_section(s,8),
+        7931|7932=>profile_ui::action(s,command==7931),
+        7920=>update_ui::open(s),
+        7902=>isolation_ui::open(s),
         7900=>proxy_ui::open(s),
         7901=>zapret_ui::open(s),
         7800=>media_diagnostics::open(s),
@@ -1475,7 +1520,7 @@ wrap_button_delegate! {struct Control{state:State,command:i32} impl ViewDelegate
     && library::toggle_close(&self.state,self.command) { return; }
 if self.command==36||self.command>=4000||(self.command<0&&(-self.command)%2==1){let mut task=DeferredControlTask::new(Shared::downgrade(&self.state),self.command);post_task(ThreadId::UI,Some(&mut task));}else{action(&self.state,self.command);}}}}
 wrap_textfield_delegate! {struct Address{state:State} impl ViewDelegate{} impl TextfieldDelegate{fn on_key_event(&self,textfield:Option<&mut Textfield>,event:Option<&KeyEvent>)->i32{if let(Some(a),Some(e))=(textfield,event){if e.type_==KeyEventType::RAWKEYDOWN && e.windows_key_code==13{navigate(&self.state,&CefString::from(&a.text()).to_string());return 1}}0}}}
-wrap_browser_view_delegate! {struct TabDelegate{state:State}impl ViewDelegate{} impl BrowserViewDelegate{
+wrap_browser_view_delegate! {struct TabDelegate{state:State}impl ViewDelegate{fn on_focus(&self,v:Option<&mut View>){split::focus(&self.state,v);}} impl BrowserViewDelegate{
 fn on_browser_created(&self,view:Option<&mut BrowserView>,_browser:Option<&mut Browser>){if let Some(view)=view{view.set_prefer_accelerators(1);}}
 fn browser_runtime_style(&self)->RuntimeStyle{RuntimeStyle::ALLOY}
 fn delegate_for_popup_browser_view(&self,_browser_view:Option<&mut BrowserView>,_settings:Option<&BrowserSettings>,_client:Option<&mut Client>,_is_devtools:i32)->Option<BrowserViewDelegate>{Some(TabDelegate::new(self.state.clone()))}
@@ -1557,7 +1602,7 @@ fn on_load_start(&self, browser: Option<&mut Browser>, frame: Option<&mut Frame>
     }
     site::started(&self.state, id);
 }
-fn on_load_error(&self,browser:Option<&mut Browser>,frame:Option<&mut Frame>,code:Errorcode,_text:Option<&CefString>,failed:Option<&CefString>){if frame.map(|f|f.is_main()!=0).unwrap_or(false){if let Some(b)=browser{let bid=b.identifier();scroll::failed(&self.state,self.id,bid);let id=self.state.borrow().site.browsers.get(&bid).copied();if let Some(id)=id{site::error(&self.state,id,&failed.map(|u|u.to_string()).unwrap_or_default(),code,(-299..=-200).contains(&code.get_raw()));}}}}
+fn on_load_error(&self,browser:Option<&mut Browser>,frame:Option<&mut Frame>,code:Errorcode,_text:Option<&CefString>,failed:Option<&CefString>){if frame.map(|f|f.is_main()!=0).unwrap_or(false){if let Some(b)=browser{let bid=b.identifier();if code.get_raw()==-3{self.state.borrow_mut().progress.loads.abort(self.id);}scroll::failed(&self.state,self.id,bid);let id=self.state.borrow().site.browsers.get(&bid).copied();if let Some(id)=id{site::error(&self.state,id,&failed.map(|u|u.to_string()).unwrap_or_default(),code,(-299..=-200).contains(&code.get_raw()));}}}}
 fn on_load_end(&self,browser:Option<&mut Browser>,frame:Option<&mut Frame>,status:i32){
     let (Some(b),Some(f))=(browser,frame) else{return};
     if f.is_main()==0{return}
@@ -1578,6 +1623,7 @@ fn on_load_end(&self,browser:Option<&mut Browser>,frame:Option<&mut Frame>,statu
 }
 fn on_loading_state_change(&self,browser:Option<&mut Browser>,loading:i32,_can_go_back:i32,_can_go_forward:i32){
     if let Some(b)=browser{
+        loading_ui::change(&self.state,self.id,loading!=0);
         scroll::history(&self.state,self.id,b);
         if loading==0 && let Some(f)=b.main_frame(){scroll::install(&self.state,self.id,b,&f);}
     }
@@ -1609,6 +1655,8 @@ fn do_close(&self,_browser:Option<&mut Browser>)->i32{
     1
 }
 fn on_before_close(&self,_browser:Option<&mut Browser>){
+    if let Some(b)=_browser.as_deref(){wave::detach(b.identifier());}
+    loading_ui::cancel(&self.state,self.id);
     let browser_id=_browser.map(|b|b.identifier());
     let reason={
         let mut d=self.state.borrow_mut();
@@ -1809,6 +1857,7 @@ wrap_window_delegate! {struct MainWindow{state:State,initial:Vec<SavedTab>,selec
             for(c,text)in [(11,"‹"),(10,"›")]{let mut d=Control::new(self.state.clone(),c);let b=label_button_create(Some(&mut d),Some(&CefString::from(text))).unwrap();b.set_id(c);b.set_accessible_name(Some(&CefString::from(if c==11{"Предыдущая вкладка"}else{"Следующая вкладка"})));bars[0].add_child_view(Some(&mut View::from(&b)));self.state.borrow_mut().controls.push(b);}
             let mut spacer_delegate=Bar::new(0);let spacer=panel_create(Some(&mut spacer_delegate)).unwrap();rail.add_child_view(Some(&mut View::from(&spacer)));if let Some(l)=rail.get_layout().and_then(|l|l.as_box_layout()){l.set_flex_for_view(Some(&mut View::from(&spacer)),1);}
             let mut d=Control::new(self.state.clone(),27);let settings=label_button_create(Some(&mut d),Some(&CefString::from("⚙"))).unwrap();settings.set_id(27);settings.set_accessible_name(Some(&CefString::from("Настройки")));rail.add_child_view(Some(&mut View::from(&settings)));self.state.borrow_mut().controls.push(settings);
+            update_ui::install(&self.state,&bars[1]);
             for(c,text,name)in [(22,"↓","Загрузки"),(37,"☰","Меню браузера")]{let mut d=Control::new(self.state.clone(),c);let b=label_button_create(Some(&mut d),Some(&CefString::from(text))).unwrap();b.set_id(c);b.set_accessible_name(Some(&CefString::from(name)));bars[1].add_child_view(Some(&mut View::from(&b)));self.state.borrow_mut().controls.push(b);}
             if self.state.borrow().private{let mut d=Control::new(self.state.clone(),65);let b=label_button_create(Some(&mut d),Some(&CefString::from("Приватно"))).unwrap();b.set_enabled(0);b.set_accessible_name(Some(&CefString::from("Приватное окно: данные сессии не сохраняются")));bars[0].add_child_view(Some(&mut View::from(&b)));self.state.borrow_mut().controls.push(b);}
             let mut notice_delegate=Control::new(self.state.clone(),0);let notice=label_button_create(Some(&mut notice_delegate),Some(&CefString::from(""))).unwrap();notice.set_enabled(0);w.add_child_view(Some(&mut View::from(&notice)));self.state.borrow_mut().notice=Some(notice);
@@ -1844,7 +1893,7 @@ wrap_window_delegate! {struct MainWindow{state:State,initial:Vec<SavedTab>,selec
         }
         fn on_window_destroyed(&self,_window:Option<&mut Window>){if self.state.borrow().game_mode.enabled { diagnostics::game_closed(); }
             if self.state.borrow().energy.mode.eco() { diagnostics::eco_closed(); }
-            stop_resources(&self.state);resource_panel::close(&self.state);let ids=self.state.borrow().tabs.iter().map(|t|t.id).collect::<Vec<_>>();for id in ids{site::cancel(&self.state,id);}library::close(&self.state);design::clear_answer(&self.state,false);design::close(&self.state);privacy::close_dialog(&self.state);vault::lock(&self.state);let mut s=self.state.borrow_mut();s.window=None;s.controls.clear();s.bars.clear();s.content=None;s.workspace=None;s.rail=None;s.notice=None;s.address=None;s.context=None;diagnostics::set_lifecycle(s.window_id,None);drop(s);finish_saves(&self.state);privacy::destroyed(&self.state);}
+            notes::close(&self.state);coding::close(&self.state);stop_resources(&self.state);resource_panel::close(&self.state);let ids=self.state.borrow().tabs.iter().map(|t|t.id).collect::<Vec<_>>();for id in ids{site::cancel(&self.state,id);}library::close(&self.state);design::clear_answer(&self.state,false);design::close(&self.state);privacy::close_dialog(&self.state);vault::lock(&self.state);let mut s=self.state.borrow_mut();s.window=None;s.updates=Default::default();s.controls.clear();s.bars.clear();s.content=None;s.workspace=None;s.vertical=None;s.rail=None;s.notice=None;s.address=None;s.progress=Default::default();s.context=None;diagnostics::set_lifecycle(s.window_id,None);drop(s);finish_saves(&self.state);privacy::destroyed(&self.state);}
     }
 }
 pub fn launch() {
@@ -1909,7 +1958,12 @@ fn open_window(profile:PathBuf,appearance:design::Preferences,engine:String,home
     if !private { diagnostics::budget(profile_settings.memory_budget_mb.mb(),resources.effective_policy()); }
     if !private { diagnostics::profile_active(resource_profile as u64); }
     let state = Shared::new(RefCell::new(Shell {
+        updates: Default::default(),
         palette: None,
+        vertical:None, split:None,last_tab:None,
+        notes:None,
+        coding: None,
+        progress: Default::default(),
         resource_panel: None,
         resource_events: [None;3],
         energy: Default::default(),

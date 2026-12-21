@@ -11,12 +11,20 @@ pub(super) struct Preferences {
     pub proxy:proxy_config::ProxyConfig,
     #[serde(default,skip_serializing_if="String::is_empty")] pub zapret_strategy: String,
     #[serde(default,skip_serializing_if="std::ops::Not::not")] pub zapret_enabled: bool,
+    #[serde(default, skip_serializing_if="std::ops::Not::not")]
+    pub disable_site_isolation: bool,
+    #[serde(default,skip_serializing_if="zero_check")]
+    pub update_last_check: u64,
+    #[serde(default,skip_serializing_if="String::is_empty")]
+    pub update_skipped_version: String,
     pub light: bool,
     pub mascots: u8,
     pub decor: bool,
     #[serde(default)]
     pub lite_home: bool,
+    #[serde(default, skip_serializing_if="std::ops::Not::not")] pub vertical_tabs:bool,
 }
+fn zero_check(v:&u64)->bool { *v==0 }
 impl Default for Preferences {
     fn default() -> Self {
         Self {
@@ -24,10 +32,14 @@ impl Default for Preferences {
             proxy:Default::default(),
             zapret_strategy: String::new(),
             zapret_enabled: false,
+            disable_site_isolation: false,
+            update_last_check: 0,
+            update_skipped_version: String::new(),
             light: false,
             mascots: 0,
             decor: true,
             lite_home: false,
+            vertical_tabs:false,
         }
     }
 }
@@ -195,4 +207,44 @@ mod home_search_tests{
     #[test]fn ddg_forms(){for html in [FULL,LITE]{assert!(html.split("form-action").nth(1).unwrap().split('"').next().unwrap().contains("https://duckduckgo.com"))}}
     #[test]fn ddg_config(){for lite in [true,false]{let p=super::Preferences{lite_home:lite,..Default::default()};assert!(super::home(&p,"duckduckgo").contains("engine=duckduckgo"))}}
     #[test]fn previous_settings(){let p:super::Preferences=serde_json::from_str("{}").unwrap();assert!(!p.zapret_enabled);assert!(p.zapret_strategy.is_empty())}
+}
+
+#[cfg(test)]
+mod isolation_tests {
+    use super::*;
+    #[test]
+    fn old_preferences_keep_protection() {
+        let p: Preferences = serde_json::from_str(r#"{"light":true}"#).unwrap();
+        assert!(!p.disable_site_isolation);
+        assert!(serde_json::to_value(p).unwrap().get("disable_site_isolation").is_none());
+    }
+    #[test]
+    fn opt_out_roundtrip() {
+        let mut p = Preferences::default();
+        p.disable_site_isolation = true;
+        let value = serde_json::to_value(p).unwrap();
+        assert_eq!(value["disable_site_isolation"], true);
+        assert!(serde_json::from_value::<Preferences>(value).unwrap().disable_site_isolation);
+    }
+    #[test]
+    fn malformed_does_not_opt_out() {
+        assert!(serde_json::from_str::<Preferences>(r#"{"disable_site_isolation":"yes"}"#).is_err());
+    }
+}
+
+#[cfg(test)]
+mod update_tests {
+    use super::*;
+    #[test]
+    fn old_defaults_and_skip_roundtrip() {
+        let mut p: Preferences = serde_json::from_str("{}").unwrap();
+        assert_eq!(p.update_last_check,0);
+        assert!(p.update_skipped_version.is_empty());
+        assert!(serde_json::to_value(&p).unwrap().get("update_last_check").is_none());
+        p.update_last_check=123;
+        p.update_skipped_version="0.23.0".into();
+        let other:Preferences=serde_json::from_slice(&serde_json::to_vec(&p).unwrap()).unwrap();
+        assert_eq!(other.update_skipped_version,"0.23.0");
+        assert_eq!(other.update_last_check,123);
+    }
 }

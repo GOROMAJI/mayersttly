@@ -75,6 +75,7 @@ pub fn run_main(main_args: &MainArgs, cmd_line: &CommandLine, sandbox_info: *mut
     if let Err(e)=security::preflight(&exe_dir){security::fail(&e);}
     startup::record("preflight_complete");
     let _=resource_profiles::engine_flags::START.set(resource_profiles::ProfileSettings::load(&profile));
+    let _=resource_profiles::engine_flags::ISOLATION_REQUEST.set(shell::isolation_requested(&profile));
     shell::proxy_ui::prepare(&profile);
     let settings = Settings {
         no_sandbox: 0,
@@ -101,6 +102,7 @@ pub fn run_main(main_args: &MainArgs, cmd_line: &CommandLine, sandbox_info: *mut
     startup::record("message_loop_enter");
     run_message_loop();
     startup::record("message_loop_returned");
+    shell::finish_import();
 
     shutdown();
     startup::record("shutdown_complete");

@@ -21,7 +21,12 @@ fn configure_engine(cmd:&CommandLine){
  use super::resource_profiles::engine_flags::{START,ACTIVE,Applied,switches};
  let Some(cfg)=START.get() else{return};
  let read=|name:&str|CefString::from(&cmd.switch_value(Some(&CefString::from(name)))).to_string();
- let (limit,features)=switches(*cfg,&read("disable-features"));
+ use super::resource_profiles::engine_flags as flags;
+ let current=read("disable-features");
+ let (limit,cache)=switches(*cfg,&current);
+ let (opt_out,features)=flags::isolation_plan(flags::ISOLATION_REQUEST.get()==Some(&true),&current,cache);
+ let key=CefString::from(flags::OPT_OUT);
+ if opt_out && cmd.has_switch(Some(&key))==0 { cmd.append_switch(Some(&key)); }
  for (name,value) in [("renderer-process-limit",limit),("disable-features",features)]{
  if let Some(value)=value{
  let key=CefString::from(name);
@@ -29,5 +34,6 @@ fn configure_engine(cmd:&CommandLine){
  cmd.append_switch_with_value(Some(&key),Some(&CefString::from(value.as_str())));
  }
  }
+ let _=flags::ISOLATION_ACTIVE.set(flags::applied_isolation(cmd.has_switch(Some(&key))!=0,&read("disable-features")));
  let _=ACTIVE.set(Applied::read(&read("renderer-process-limit"),&read("disable-features"),cfg.renderer_process_limit>0));
 }

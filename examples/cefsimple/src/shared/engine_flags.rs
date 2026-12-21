@@ -4,6 +4,49 @@ pub const FEATURES: [&str; 3] = ["BackForwardCache", "Prerender2", "SpeculationR
 pub static START: OnceLock<ProfileSettings> = OnceLock::new();
 pub static ACTIVE: OnceLock<Applied> = OnceLock::new();
 
+pub static ISOLATION_REQUEST: OnceLock<bool> = OnceLock::new();
+pub static ISOLATION_ACTIVE: OnceLock<bool> = OnceLock::new();
+pub const OPT_OUT: &str = "disable-site-isolation-trials";
+pub const ISOLATION_FEATURES: [&str; 2] = ["IsolateOrigins", "site-per-process"];
+
+pub fn isolation_plan(request: bool, current: &str, cache: Option<String>) -> (bool, Option<String>) {
+    if !request {
+        return (false, cache);
+    }
+    let mut list = cache.unwrap_or_else(|| current.to_owned());
+    for name in ISOLATION_FEATURES {
+        if !has(&list, name) {
+            if !list.is_empty() && !list.ends_with(',') {
+                list.push(',');
+            }
+            list.push_str(name);
+        }
+    }
+    (true, (list != current).then_some(list))
+}
+
+pub fn applied_isolation(opt_out: bool, list: &str) -> bool {
+    opt_out && ISOLATION_FEATURES.iter().all(|n| has(list, n))
+}
+
+#[derive(Default)]
+pub struct Consent {
+    checked: bool,
+    done: bool,
+}
+impl Consent {
+    pub fn toggle(&mut self) -> bool {
+        if !self.done { self.checked = !self.checked; }
+        self.allowed()
+    }
+    pub fn allowed(&self) -> bool { self.checked && !self.done }
+    pub fn consume(&mut self) -> bool {
+        let allowed = self.allowed();
+        self.done = true;
+        allowed
+    }
+    pub fn cancel(&mut self) { self.done = true; }
+}
 pub fn has(list: &str, name: &str) -> bool {
     list.split(',')
         .any(|item| item.trim().split(['<', ':']).next() == Some(name))
@@ -143,5 +186,71 @@ mod tests {
         let mut v = serde_json::json!({});
         Applied::read("6", &FEATURES.join(","), true).publish(&mut v, ProfileSettings::default());
         assert!(v["renderer_process_limit_pending"].is_null());
+    }
+}
+
+#[cfg(test)]
+mod isolation_tests {
+    use super::*;
+    #[test]
+    fn off_preserves_previous_flags() {
+        assert_eq!(isolation_plan(false, "X", None), (false, None));
+        assert_eq!(isolation_plan(false, "X", Some("X,Y".into())), (false, Some("X,Y".into())));
+    }
+    #[test]
+    fn merge_cache_and_existing() {
+        let cfg = ProfileSettings::default();
+        let (_, cache) = switches(cfg, "Other");
+        let (opt, list) = isolation_plan(true, "Other", cache);
+        assert!(opt);
+        assert_eq!(OPT_OUT, "disable-site-isolation-trials");
+        assert_eq!(list.unwrap(), "Other,BackForwardCache,Prerender2,SpeculationRulesPrefetch,IsolateOrigins,site-per-process");
+    }
+    #[test]
+    fn no_duplicate_features() {
+        assert_eq!(isolation_plan(true, "IsolateOrigins<Trial,site-per-process", None), (true,None));
+    }
+    #[test]
+    fn no_cache_changes_needed() {
+        let (opt,list)=isolation_plan(true,"",None);
+        assert!(applied_isolation(opt,&list.unwrap()));
+        assert!(!applied_isolation(false,"IsolateOrigins,site-per-process"));
+        assert!(!applied_isolation(true,"IsolateOrigins"));
+    }
+    #[test]
+    fn minimal_and_other_profiles_are_independent() {
+        let mut cfg = ProfileSettings::default();
+        for profile in super::super::Profile::ALL {
+            cfg.select(profile);
+            assert!(serde_json::to_value(cfg).unwrap().get("disable_site_isolation").is_none());
+            let (_,cache)=switches(cfg,"");
+            for saved in [true,false] {
+                let (opt,list)=isolation_plan(saved,"",cache.clone());
+                assert_eq!(opt,saved);
+                assert_eq!(has(&list.unwrap(),"IsolateOrigins"),saved);
+            }
+        }
+    }
+    #[test]
+    fn unchecked_rejected() {
+        let mut ticket=Consent::default();
+        assert!(!ticket.allowed());
+        assert!(!ticket.consume());
+    }
+    #[test]
+    fn cancel_and_uncheck() {
+        let mut ticket=Consent::default();
+        assert!(ticket.toggle());
+        assert!(!ticket.toggle());
+        assert!(ticket.toggle());
+        ticket.cancel();
+        assert!(!ticket.consume());
+    }
+    #[test]
+    fn single_use() {
+        let mut ticket=Consent::default();
+        ticket.toggle();
+        assert!(ticket.consume());
+        assert!(!ticket.consume());
     }
 }

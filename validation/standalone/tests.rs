@@ -122,3 +122,17 @@ fn safe_url(value: &str, home: &str) -> Option<String> {
 #[path="../../examples/cefsimple/src/shared/library_actions.rs"] mod library_actions;
 
 #[path="../../examples/cefsimple/src/shared/zapret.rs"] mod zapret;
+
+#[path="../../examples/cefsimple/src/shared/updates.rs"] mod updates;
+
+#[path="../../examples/cefsimple/src/shared"] mod coding_host {
+    use crate::diagnostics;
+    fn record(_: &str) {}
+    #[path="coding_model.rs"] mod model;
+}
+
+use resource_profiles::ProfileSettings;
+#[path="../../examples/cefsimple/src/shared/profile_transfer.rs"] mod profile_transfer;
+#[path="../../examples/cefsimple/src/shared/loading_model.rs"] mod loading_model;
+
+#[path="../../examples/cefsimple/src/shared/wave_data.rs"] mod wave_data;

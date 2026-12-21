@@ -32,11 +32,25 @@ pub(super) struct Vault {
     preview: Option<Preview>,
     fields: Vec<Textfield>,
 }
+#[derive(Clone, Copy)]
+struct ImportStats {
+    duplicates: usize,
+    errors: usize,
+}
+impl ImportStats {
+    fn preview(self, n: usize) -> String {
+        format!("К добавлению {n} · дубликатов {} · ошибок {}", self.duplicates, self.errors)
+    }
+    fn finish(self, passwords: bool, n: usize) -> String {
+        let kind = if passwords { "паролей" } else { "закладок" };
+        format!("Импортировано {kind} — {n} · пропущено дубликатов — {} · ошибок — {}", self.duplicates, self.errors)
+    }
+}
 enum Preview {
     Save(Option<Target>),
     Delete(usize),
-    Passwords(Vec<Record>, usize),
-    Bookmarks(Vec<library::Entry>, usize),
+    Passwords(Vec<Record>, ImportStats),
+    Bookmarks(Vec<library::Entry>, ImportStats),
 }
 fn path(s: &Shell) -> PathBuf {
     s.profile.join("password-vault.dat")
@@ -147,6 +161,7 @@ pub(super) fn command(s: &State, c: i32) {
         return;
     }
     match c {
+        9552 => check_leaks(s),
         66 => show(s),
         67 => unlock(s),
         68 => lock(s),
@@ -243,11 +258,12 @@ pub(super) fn settings(
         design::settings_label(s, body, "Пароли недоступны в приватном окне", false, labels);
         return;
     }
+    design::settings_label(s, body, "Импорт из Chrome / Edge · закладки HTML и пароли CSV", false, labels);
     if !unlocked {
         design::settings_label(
             s,
             body,
-            "DPAPI привязывает пароли к вашей учётной записи Windows",
+            "Для импорта CSV разблокируйте хранилище паролей Windows DPAPI",
             false,
             labels,
         );
@@ -276,6 +292,7 @@ pub(super) fn settings(
             &[(73, "Импорт паролей CSV…"), (74, "Импорт закладок HTML…")],
             controls,
         );
+        actions(s,body,&[(9552,"Проверить утечки · HIBP")],controls);
         let list = panel_create(None).unwrap();
         list.set_to_box_layout(Some(&box_settings(false)));
         for (i, text) in &items {
@@ -476,25 +493,37 @@ fn open_dialog(s: &State, preview: Preview) {
     let mut d = VaultDialog::new(s.clone());
     window_create_top_level(Some(&mut d));
 }
-wrap_window_delegate! {struct VaultDialog{state:State}impl ViewDelegate{fn preferred_size(&self,_v:Option<&mut View>)->Size{Size{width:700,height:350}}}impl PanelDelegate{}impl WindowDelegate{fn parent_window(&self,_w:Option<&mut Window>,is_menu:Option<&mut i32>,can_activate:Option<&mut i32>)->Option<Window>{if let Some(v)=is_menu{*v=0}if let Some(v)=can_activate{*v=1}self.state.borrow().window.clone()}fn is_window_modal_dialog(&self,_w:Option<&mut Window>)->i32{1}fn can_close(&self,_w:Option<&mut Window>)->i32{let fields=self.state.borrow().vault.fields.clone();for f in fields{diagnostics::hit::cef_set_text_count();f.set_text(Some(&CefString::from("")));}1}fn window_runtime_style(&self)->RuntimeStyle{RuntimeStyle::ALLOY}fn on_window_created(&self,window:Option<&mut Window>){let Some(w)=window else{return};design::window_icon(w);design::window_frame(w,&self.state.borrow().appearance);self.state.borrow_mut().vault.dialog=Some(w.clone());design::window_icon(w);w.set_title(Some(&CefString::from("Пароли и импорт — Mayersttly")));let root=w.set_to_box_layout(Some(&box_settings(false))).unwrap();let p=make_bar(0);p.set_to_box_layout(Some(&box_settings(false)));w.add_child_view(Some(&mut View::from(&p)));root.set_flex_for_view(Some(&mut View::from(&p)),1);let mut controls=vec![];let mut labels=vec![];let d=self.state.borrow();let save=matches!(d.vault.preview,Some(Preview::Save(_)));let text=match d.vault.preview.as_ref(){Some(Preview::Save(_))=>"Сохранить / обновить пароль для этого сайта?".into(),Some(Preview::Delete(i))=>d.vault.records.as_ref().and_then(|r|r.get(*i)).map(|r|format!("Удалить запись: {} · {}?",r.origin,r.username)).unwrap_or_default(),Some(Preview::Passwords(r,n))=>{let current=d.vault.records.as_ref().unwrap();let updated=r.iter().filter(|r|current.iter().any(|c|c.origin==r.origin&&c.username==r.username)).count();format!("CSV: добавить {}, обновить {updated}, пропустить {n}.",r.len()-updated)},Some(Preview::Bookmarks(r,n))=>format!("HTML: найдено {} закладок; пропустить {n}. Дубли не добавляются.",r.len()),_=>String::new()};drop(d);design::settings_label(&self.state,&p,&text,false,&mut labels);if save{let mut fields=vec![];for label in ["HTTPS-адрес сайта","Имя пользователя","Пароль"]{let row=make_bar(44);let f=textfield_create(None).unwrap();f.set_accessible_name(Some(&CefString::from(label)));f.set_placeholder_text(Some(&CefString::from(label)));if label=="Пароль"{f.set_password_input(1);}row.add_child_view(Some(&mut View::from(&f)));if let Some(l)=row.get_layout().and_then(|l|l.as_box_layout()){l.set_flex_for_view(Some(&mut View::from(&f)),1);}p.add_child_view(Some(&mut View::from(&row)));fields.push(f);}if let Some(o)=self.state.borrow().vault.target.as_ref().and_then(|t|store::origin(&t.url)){diagnostics::hit::cef_set_text_count();fields[0].set_text(Some(&CefString::from(o.as_str())));}self.state.borrow_mut().vault.fields=fields;}else{design::settings_label(&self.state,&p,if matches!(self.state.borrow().vault.preview,Some(Preview::Passwords(_, _))){"CSV содержит открытые пароли. Исходный файл останется на диске."}else{"Изменения применятся только после подтверждения."},false,&mut labels);}design::settings_actions(&self.state,&p,&[(78,"Отмена"),(77,"Подтвердить")],&mut controls);design::paint(&View::from(&p),&self.state.borrow().appearance);w.set_background_color(design::colors(&self.state.borrow().appearance).0);w.set_accelerator(78,27,0,0,0,1);w.show();if let Some(b)=controls.first(){b.request_focus();}}fn on_accelerator(&self,_w:Option<&mut Window>,id:i32)->i32{if id==78{close_dialog(&self.state);1}else{0}}fn on_window_destroyed(&self,w:Option<&mut Window>){let same=if let(Some(old),Some(w))=(self.state.borrow().vault.dialog.clone(),w){old.is_same(Some(&mut View::from(&*w)))!=0}else{false};if same{let mut d=self.state.borrow_mut();for f in std::mem::take(&mut d.vault.fields){diagnostics::hit::cef_set_text_count();f.set_text(Some(&CefString::from("")));}d.vault.preview=None;d.vault.dialog=None;}}}}
+wrap_window_delegate! {struct VaultDialog{state:State}impl ViewDelegate{fn preferred_size(&self,_v:Option<&mut View>)->Size{Size{width:700,height:416}}}impl PanelDelegate{}impl WindowDelegate{fn parent_window(&self,_w:Option<&mut Window>,is_menu:Option<&mut i32>,can_activate:Option<&mut i32>)->Option<Window>{if let Some(v)=is_menu{*v=0}if let Some(v)=can_activate{*v=1}self.state.borrow().window.clone()}fn is_window_modal_dialog(&self,_w:Option<&mut Window>)->i32{1}fn can_close(&self,_w:Option<&mut Window>)->i32{let fields=self.state.borrow().vault.fields.clone();for f in fields{diagnostics::hit::cef_set_text_count();f.set_text(Some(&CefString::from("")));}1}fn window_runtime_style(&self)->RuntimeStyle{RuntimeStyle::ALLOY}fn on_window_created(&self,window:Option<&mut Window>){let Some(w)=window else{return};design::window_icon(w);design::window_frame(w,&self.state.borrow().appearance);self.state.borrow_mut().vault.dialog=Some(w.clone());design::window_icon(w);w.set_title(Some(&CefString::from("Пароли и импорт — Mayersttly")));let root=w.set_to_box_layout(Some(&box_settings(false))).unwrap();let p=make_bar(0);p.set_to_box_layout(Some(&box_settings(false)));w.add_child_view(Some(&mut View::from(&p)));root.set_flex_for_view(Some(&mut View::from(&p)),1);let mut controls=vec![];let mut labels=vec![];let d=self.state.borrow();let save=matches!(d.vault.preview,Some(Preview::Save(_)));let text=match d.vault.preview.as_ref(){Some(Preview::Save(_))=>"Сохранить / обновить пароль для этого сайта?".into(),Some(Preview::Delete(i))=>d.vault.records.as_ref().and_then(|r|r.get(*i)).map(|r|format!("Удалить запись: {} · {}?",r.origin,r.username)).unwrap_or_default(),Some(Preview::Passwords(r,n))=>n.preview(r.len()),Some(Preview::Bookmarks(r,n))=>n.preview(r.len()),_=>String::new()};drop(d);design::settings_label(&self.state,&p,&text,false,&mut labels);if save{let mut fields=vec![];for label in ["HTTPS-адрес сайта","Имя пользователя","Пароль"]{let row=make_bar(44);let f=textfield_create(None).unwrap();f.set_accessible_name(Some(&CefString::from(label)));f.set_placeholder_text(Some(&CefString::from(label)));if label=="Пароль"{f.set_password_input(1);}row.add_child_view(Some(&mut View::from(&f)));if let Some(l)=row.get_layout().and_then(|l|l.as_box_layout()){l.set_flex_for_view(Some(&mut View::from(&f)),1);}p.add_child_view(Some(&mut View::from(&row)));fields.push(f);}if let Some(o)=self.state.borrow().vault.target.as_ref().and_then(|t|store::origin(&t.url)){diagnostics::hit::cef_set_text_count();fields[0].set_text(Some(&CefString::from(o.as_str())));}generator(&self.state,&p,&fields[2],&mut controls);self.state.borrow_mut().vault.fields=fields;}else{if matches!(self.state.borrow().vault.preview,Some(Preview::Passwords(_, _))){
+for line in ["Файл содержит пароли в открытом виде.","Пароли защищаются Windows DPAPI. Существующие записи сохраняются.","После проверки импорта удалите исходный CSV."] {
+    design::settings_label(&self.state,&p,line,false,&mut labels);
+}
+}else{design::settings_label(&self.state,&p,"Изменения применятся только после подтверждения.",false,&mut labels);}}design::settings_actions(&self.state,&p,&[(78,"Отмена"),(77,"Подтвердить")],&mut controls);design::paint(&View::from(&p),&self.state.borrow().appearance);w.set_background_color(design::colors(&self.state.borrow().appearance).0);w.set_accelerator(78,27,0,0,0,1);w.show();if let Some(b)=controls.first(){b.request_focus();}}fn on_accelerator(&self,_w:Option<&mut Window>,id:i32)->i32{if id==78{close_dialog(&self.state);1}else{0}}fn on_window_destroyed(&self,w:Option<&mut Window>){let same=if let(Some(old),Some(w))=(self.state.borrow().vault.dialog.clone(),w){old.is_same(Some(&mut View::from(&*w)))!=0}else{false};if same{let mut d=self.state.borrow_mut();for f in std::mem::take(&mut d.vault.fields){diagnostics::hit::cef_set_text_count();f.set_text(Some(&CefString::from("")));}d.vault.preview=None;d.vault.dialog=None;}}}}
 fn commit(s: &State) {
     let preview = s.borrow_mut().vault.preview.take();
     let Some(preview) = preview else { return };
+    let importing = matches!(&preview, Preview::Passwords(..) | Preview::Bookmarks(..));
+    let mut message = String::new();
     let result = (|| -> Result<(), String> {
         if s.borrow().private {
             return Err("Недоступно в приватном окне".into());
         }
         match preview {
-            Preview::Bookmarks(entries, _) => {
+            Preview::Bookmarks(entries, mut stats) => {
                 let old = s.borrow().library.data.bookmarks.clone();
                 let mut new = old.clone();
                 for e in entries {
-                    if !new.iter().any(|r| r.url == e.url) {
+                    if new.lookup(&e.url).is_none() {
                         if new.len() >= 2000 {
                             return Err("Лимит 2000 закладок: импорт отменён".into());
                         }
                         new.push(e);
-                    }
+                    } else { stats.duplicates += 1; }
+                }
+                let count = new.len() - old.len();
+                message = stats.finish(false, count);
+                if count == 0 {
+                    diagnostics::import_result(0, 0, stats.errors);
+                    return Ok(());
                 }
                 s.borrow_mut().library.data.bookmarks = new;
                 let saved = save(&s.borrow());
@@ -502,9 +531,11 @@ fn commit(s: &State) {
                     s.borrow_mut().library.data.bookmarks = old;
                     return Err(e);
                 }
+                diagnostics::import_result(count, 0, stats.errors);
                 dirty(s);
             }
             other => {
+                let mut imported = None;
                 if s.borrow().vault.records.is_none() {
                     return Err("Хранилище заблокировано".into());
                 }
@@ -539,12 +570,25 @@ fn commit(s: &State) {
                         next.remove(i);
                         next
                     }
-                    Preview::Passwords(records, _) => {
-                        store::merged(s.borrow().vault.records.as_ref().unwrap(), &records)?
+                    Preview::Passwords(records, mut stats) => {
+                        let d = s.borrow();
+                        let base = d.vault.records.as_ref().unwrap();
+                        let fresh = store::fresh_passwords(base, &records);
+                        stats.duplicates += records.len() - fresh.len();
+                        message = stats.finish(true, fresh.len());
+                        if fresh.is_empty() {
+                            diagnostics::import_result(0, 0, stats.errors);
+                            return Ok(());
+                        }
+                        imported = Some((fresh.len(), stats.errors));
+                        store::merged(base, &fresh)?
                     }
                     _ => unreachable!(),
                 };
                 store::save(&path(&s.borrow()), &next)?;
+                if let Some((count, errors)) = imported {
+                    diagnostics::import_result(0, count, errors);
+                }
                 let mut d = s.borrow_mut();
                 d.vault.records = Some(next);
                 d.vault.selected = 0;
@@ -558,8 +602,12 @@ fn commit(s: &State) {
     status(
         s,
         match result {
+            Ok(()) if importing => &message,
             Ok(()) => "Изменения сохранены",
-            Err(ref e) => e,
+            Err(ref e) => {
+                if importing { diagnostics::import_result(0, 0, 1); }
+                e
+            },
         },
     );
     library::update(s);
@@ -608,17 +656,20 @@ pub(super) fn import(s: &State, path: &std::path::Path, passwords: bool) {
         return;
     }
     let result = (|| -> Result<Preview, String> {
-        let m = fs::metadata(path).map_err(|_| "Не удалось открыть выбранный файл")?;
-        if m.len() > 8 * 1024 * 1024 {
-            return Err("Лимит файла импорта — 8 MiB".into());
-        }
-        let input = Zeroizing::new(fs::read_to_string(path).map_err(|_| "Требуется файл UTF-8")?);
+        let input = store::read_import(path)?;
+        let format = |e: String| format!("Неверный формат файла. {e}");
+        let d = s.borrow();
         if passwords {
-            let (r, n) = store::passwords(&input)?;
-            Ok(Preview::Passwords(r, n))
+            let (rows, errors) = store::passwords(&input).map_err(format)?;
+            let base = d.vault.records.as_ref().ok_or("Хранилище заблокировано")?;
+            let fresh = store::fresh_passwords(base, &rows);
+            let duplicates = rows.len() - fresh.len();
+            Ok(Preview::Passwords(fresh, ImportStats { duplicates, errors }))
         } else {
-            let (r, n) = store::bookmarks(&input)?;
-            Ok(Preview::Bookmarks(r, n))
+            let (rows, errors) = store::bookmarks(&input).map_err(format)?;
+            let fresh = store::fresh_bookmarks(&rows, |url| d.library.data.bookmarks.lookup(url).is_some());
+            let duplicates = rows.len() - fresh.len();
+            Ok(Preview::Bookmarks(fresh, ImportStats { duplicates, errors }))
         }
     })();
     match result {
@@ -626,7 +677,10 @@ pub(super) fn import(s: &State, path: &std::path::Path, passwords: bool) {
             touch(s);
             open_dialog(s, p)
         }
-        Err(e) => status(s, &e),
+        Err(e) => {
+            diagnostics::import_result(0, 0, 1);
+            status(s, &e);
+        }
     }
 }
 pub(super) fn diagnostic(s: &Shell) -> serde_json::Value {
@@ -650,3 +704,55 @@ wrap_button_delegate! {struct VaultAction{state:State,command:i32}impl ViewDeleg
 // Called only by the explicit isolated UI-check harness; never exposed to pages.
 pub(super) fn expire_for_check(s:&State){let epoch={let mut d=s.borrow_mut();d.vault.last_used=Some(Instant::now()-Duration::from_secs(301));d.vault.epoch};let task=AutoLock::new(Shared::downgrade(s),epoch);task.execute();}
 pub(super) fn fields_for_check(s:&State,username:&str,password:&str){let fields=s.borrow().vault.fields.clone();if fields.len()==3{diagnostics::hit::cef_set_text_count();fields[1].set_text(Some(&CefString::from(username)));diagnostics::hit::cef_set_text_count();fields[2].set_text(Some(&CefString::from(password)));}}
+
+#[cfg(test)]
+#[test]
+fn import_summary_distinguishes_errors() {
+    let stats = ImportStats { duplicates: 2, errors: 3 };
+    assert_eq!(stats.finish(true, 1), "Импортировано паролей — 1 · пропущено дубликатов — 2 · ошибок — 3");
+    assert!(stats.finish(false, 0).starts_with("Импортировано закладок — 0"));
+}
+
+
+#[path="hibp_net.rs"]mod hibp_net;
+wrap_button_delegate!{struct MakeSecret{length:Textfield,output:Textfield,mode:Shared<std::cell::Cell<usize>>,toggle:bool}impl ViewDelegate{fn preferred_size(&self,_v:Option<&mut View>)->Size{Size{width:218,height:32}}}impl ButtonDelegate{
+ fn on_button_pressed(&self,b:Option<&mut Button>){
+ if self.toggle{let n=(self.mode.get()+1)%4;self.mode.set(n);if let Some(b)=b.and_then(|b|b.as_label_button()){label_text(&b,SETS[n])}return}
+ let n=CefString::from(&self.length.text()).to_string().parse().unwrap_or(0);
+ if let Some(value)=wave_data::generate(n,self.mode.get()){
+ let pass=Zeroizing::new(value);self.output.set_text(Some(&CefString::from(pass.as_str())));diagnostics::hit::password_generated_count();
+ }else{self.length.set_text(Some(&CefString::from("")));self.length.request_focus();}
+ }
+}}
+const SETS:[&str;4]=["Буквы","Буквы + 0–9","Буквы + !#","Буквы + 0–9 + !#"];
+fn generator(s:&State,p:&Panel,output:&Textfield,controls:&mut Vec<LabelButton>){
+ let row=make_bar(42);let Some(field)=textfield_create(None)else{return};
+ field.set_text(Some(&CefString::from("20")));field.set_placeholder_text(Some(&CefString::from("Длина 8–64")));field.set_accessible_name(Some(&CefString::from("Длина пароля от 8 до 64")));
+ row.add_child_view(Some(&mut View::from(&field)));if let Some(layout)=row.get_layout().and_then(|l|l.as_box_layout()){layout.set_flex_for_view(Some(&mut View::from(&field)),1)}
+ let mode=Shared::new(std::cell::Cell::new(3));
+ for (toggle,name) in [(true,SETS[3]),(false,"Сгенерировать пароль")]{
+ let mut d=MakeSecret::new(field.clone(),output.clone(),mode.clone(),toggle);
+ if let Some(b)=label_button_create(Some(&mut d),Some(&CefString::from(name))){design::button(&b,&s.borrow().appearance,!toggle);row.add_child_view(Some(&mut View::from(&b)));controls.push(b)}
+ }
+ p.add_child_view(Some(&mut View::from(&row)));
+}
+type CheckRx=Shared<std::sync::mpsc::Receiver<Option<u64>>>;
+wrap_task!{struct CheckResult{state:Weak<RefCell<Shell>>,epoch:u64,index:usize,rx:CheckRx}impl Task{fn execute(&self){
+ let Some(s)=self.state.upgrade()else{return};
+ {let d=s.borrow();if d.closing||d.vault.epoch!=self.epoch||d.vault.records.is_none()||d.vault.selected!=self.index{return}}
+ match self.rx.try_recv(){
+ Ok(Some(0))=>status(&s,"HIBP: пароль не найден в базе утечек"),
+ Ok(Some(n))=>status(&s,&format!("HIBP: пароль встречается в базе утечек {n} раз. Смените его.")),
+ Err(std::sync::mpsc::TryRecvError::Empty)=>{let mut t=CheckResult::new(self.state.clone(),self.epoch,self.index,self.rx.clone());post_delayed_task(ThreadId::UI,Some(&mut t),250);}
+ _=>status(&s,"HIBP: проверка не выполнена. Проверьте соединение.")
+ }
+}}}
+fn check_leaks(s:&State){
+ if !ready(s){return}
+ let (range,epoch,index)={let d=s.borrow();(d.vault.records.as_ref().and_then(|r|r.get(d.vault.selected)).and_then(|r|wave_data::range(&r.password)),d.vault.epoch,d.vault.selected)};
+ let Some((path,suffix))=range else{status(s,"Выберите сохранённый пароль");return};
+ status(s,"HIBP: проверка выбранной записи…");diagnostics::hit::hibp_check_count();
+ let (tx,rx)=std::sync::mpsc::channel();
+ std::thread::spawn(move||{let suffix=Zeroizing::new(suffix);let result=hibp_net::get(&path);let _=tx.send(wave_data::matches_hibp(&suffix,result.as_deref().ok()));});
+ let mut t=CheckResult::new(Shared::downgrade(s),epoch,index,Shared::new(rx));post_delayed_task(ThreadId::UI,Some(&mut t),200);
+}

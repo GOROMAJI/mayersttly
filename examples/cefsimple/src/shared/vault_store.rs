@@ -217,10 +217,9 @@ fn csv(input: &str, delimiter: char) -> Result<Vec<Vec<Zeroizing<String>>>, Stri
     Ok(rows)
 }
 pub(super) fn passwords(input: &str) -> Result<(Vec<Record>, usize), String> {
-    let mut rows = csv(input, ',')?;
-    if rows.first().map(|r| r.len()).unwrap_or(0) < 3 {
-        rows = csv(input, ';')?;
-    }
+    let first = input.lines().find(|line| !line.trim().is_empty()).unwrap_or("");
+    let delimiter = if first.contains(';') && !first.contains(',') { ';' } else { ',' };
+    let rows = csv(input, delimiter)?;
     let header = rows.first().ok_or("CSV пуст")?;
     let headers = header
         .iter()
@@ -241,7 +240,8 @@ pub(super) fn passwords(input: &str) -> Result<(Vec<Record>, usize), String> {
     let mut skipped = 0;
     for row in rows.iter().skip(1) {
         if row.len() != headers.len() {
-            return Err("Неодинаковое число столбцов CSV: импорт отменён".into());
+            skipped += 1;
+            continue;
         }
         let Some(o) = origin(&row[u]) else {
             skipped += 1;
@@ -258,9 +258,38 @@ pub(super) fn passwords(input: &str) -> Result<(Vec<Record>, usize), String> {
             skipped += 1
         }
     }
-    let records = merged(&[], &records)?;
+    if records.is_empty() && skipped == 0 { return Err("Нет строк данных CSV".into()); }
     Ok((records, skipped))
 }
+// No plaintext key copies. The first valid record wins, including existing vault entries.
+pub(super) fn fresh_passwords(base: &[Record], rows: &[Record]) -> Vec<Record> {
+    let mut keys: std::collections::HashSet<_> = base.iter()
+        .map(|r| (r.origin.as_str(), r.username.as_str())).collect();
+    rows.iter().filter(|r| keys.insert((&r.origin, &r.username))).cloned().collect()
+}
+
+pub(super) fn fresh_bookmarks(
+    rows: &[library::Entry], exists: impl Fn(&str) -> bool,
+) -> Vec<library::Entry> {
+    let mut seen = std::collections::HashSet::new();
+    rows.iter().filter(|e| !exists(&e.url) && seen.insert(e.url.as_str())).cloned().collect()
+}
+
+pub(super) fn read_import(path: &std::path::Path) -> Result<Zeroizing<String>, String> {
+    use std::io::{ErrorKind, Read};
+    let file = fs::File::open(path).map_err(|e| match e.kind() {
+        ErrorKind::NotFound => "Файл не найден",
+        _ => "Не удалось открыть файл",
+    })?;
+    const MAX: u64 = 8 * 1024 * 1024;
+    let mut bytes = Zeroizing::new(Vec::new());
+    file.take(MAX + 1).read_to_end(&mut bytes).map_err(|_| "Ошибка чтения файла")?;
+    if bytes.len() as u64 > MAX { return Err("Лимит файла импорта — 8 МиБ".into()); }
+    let text = std::str::from_utf8(&bytes).map_err(|_| "Неверный формат файла. Требуется UTF-8")?;
+    if text.trim_start_matches('\u{feff}').trim().is_empty() { return Err("Файл пуст".into()); }
+    Ok(Zeroizing::new(text.to_owned()))
+}
+
 fn entities(s: &str) -> String {
     let mut out = String::new();
     let mut tail = s;
@@ -377,6 +406,7 @@ pub(super) fn bookmarks(input: &str) -> Result<(Vec<library::Entry>, usize), Str
             attrs = rest.trim_start();
         }
         let Some(close) = lower[cursor..].find("</a>") else {
+            if !records.is_empty() { skipped += 1; }
             break;
         };
         let title = entities(input[cursor..cursor + close].trim());
@@ -395,8 +425,8 @@ pub(super) fn bookmarks(input: &str) -> Result<(Vec<library::Entry>, usize), Str
             skipped += 1;
             continue;
         }
-        if records.len() >= 2000 {
-            return Err("Лимит 2000 импортируемых закладок".into());
+        if records.len() >= 10000 {
+            return Err("Лимит 10000 строк HTML".into());
         }
         records.push(library::Entry {
             url,
@@ -465,5 +495,82 @@ mod tests {
         let n = tampered.len() - 1;
         tampered[n] ^= 1;
         assert!(crypt(&tampered, true).is_err());
+    }
+}
+
+#[cfg(test)]
+mod import44 {
+    use super::*;
+
+    #[test]
+    fn netscape_folders_and_descriptions() {
+        let doc = r#"<!DOCTYPE NETSCAPE-Bookmark-file-1>
+<DL><p><DT><H3>Папка</H3><DL><p>
+<DT><A HREF="https://one.test/a?x=1&amp;y=2">Раз &amp; два</A>
+<DD>Описание
+<DT><a href='https://two.test/'>Two</a></DL></DL>"#;
+        let (r, errors) = bookmarks(doc).unwrap();
+        assert_eq!((r.len(), errors), (2, 0));
+        assert_eq!(r[0].title, "Раз & два");
+        assert_eq!(r[0].url, "https://one.test/a?x=1&y=2");
+    }
+    #[test]
+    fn bookmarks_skip_existing_and_file_duplicates() {
+        let (rows, _) = bookmarks("<a href='https://a.test/'>A</a><a href='https://b.test/'>B</a><a href='https://b.test/'>C</a>").unwrap();
+        let new = fresh_bookmarks(&rows, |url| url == "https://a.test/");
+        assert_eq!(new.len(), 1);
+        assert_eq!(new[0].title, "B");
+    }
+    #[test]
+    fn unsafe_bookmarks_are_errors() {
+        let (r,e) = bookmarks("<a href='javascript:void(0)'>X</a><a href='https://ok.test/'>Y</a>").unwrap();
+        assert_eq!((r.len(),e),(1,1));
+    }
+    #[test]
+    fn chrome_edge_csv() {
+        let (r,e) = passwords("\u{feff}name,url,username,password,note\r\n\"A, B\",https://a.test/login,\"u,1\",\"p\"\"q,2\",\"line1\r\nline2\"\r\n").unwrap();
+        assert_eq!((r.len(),e),(1,0));
+        assert_eq!(r[0].origin,"https://a.test");
+        assert_eq!(r[0].username,"u,1");
+        assert_eq!(r[0].password,"p\"q,2");
+    }
+    #[test]
+    fn keep_existing_secret_across_paths() {
+        let (base,_) = passwords("url,username,password\nhttps://a.test/a,user,old").unwrap();
+        let (rows,_) = passwords("url,username,password\nhttps://a.test/b,user,new\nhttps://a.test:8443/b,user,other").unwrap();
+        let fresh = fresh_passwords(&base,&rows);
+        assert_eq!(fresh.len(),1);
+        let all=merged(&base,&fresh).unwrap();
+        assert_eq!(all[0].password,"old");
+        assert_eq!(all[1].origin,"https://a.test:8443");
+    }
+    #[test]
+    fn first_valid_row_wins() {
+        let (r,_) = passwords("url,username,password\nhttps://a.test/,x,first\nhttps://a.test/,x,last\nhttps://a.test/,y,other").unwrap();
+        let new=fresh_passwords(&[],&r);
+        assert_eq!(new.len(),2);
+        assert_eq!(new[0].password,"first");
+    }
+    #[test]
+    fn partial_csv_rows() {
+        let (r,e)=passwords("url,username,password\nbad,row\nhttps://a.test,u,p\nhttp://unsafe.test,u,p\nhttps://b.test,u,").unwrap();
+        assert_eq!((r.len(),e),(1,3));
+    }
+    #[test]
+    fn invalid_formats() {
+        for s in ["", "wrong", "url,username,password", "url,username,password\nhttps://a.test,u,\"bad"] {
+            assert!(passwords(s).is_err());
+            assert!(bookmarks(s).is_err());
+        }
+    }
+    #[test]
+    fn file_errors() {
+        let f=std::env::temp_dir().join(format!("mayer-import-{}-{}.tmp",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        assert!(matches!(read_import(&f),Err(e) if e=="Файл не найден"));
+        fs::write(&f,"\u{feff} \r\n").unwrap();
+        assert!(matches!(read_import(&f),Err(e) if e=="Файл пуст"));
+        fs::write(&f,[255,255]).unwrap();
+        assert!(matches!(read_import(&f),Err(e) if e.contains("UTF-8")));
+        fs::remove_file(f).unwrap();
     }
 }

@@ -344,6 +344,8 @@ wrap_task! {struct SiteCheck{state:State,tick:u32}impl Task{fn execute(&self){
         d.probe.publish(&mut report["diagnostics"],media_diagnostics::gpu(&d));
         zapret::publish(&mut report["diagnostics"], &d.appearance.zapret_strategy);
         proxy_ui::active().publish(&mut report["diagnostics"],&d.appearance.proxy);
+        d.updates.publish(&mut report["diagnostics"], &d.appearance);
+        diagnostics::isolation(&mut report["diagnostics"],isolation_ui::active(),d.appearance.disable_site_isolation,isolation_ui::confirmed());
         diagnostics::engine(&mut report["diagnostics"],d.profile_settings);
         report["diagnostics"]["search_engine_active"]=d.engine.clone().into();
         let theme=&d.appearance.theme;

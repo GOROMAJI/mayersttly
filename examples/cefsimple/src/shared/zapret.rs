@@ -616,6 +616,13 @@ mod platform {
             Ok(Handle(info.process))
         }
     }
+    pub(super) fn control_service(args:&str)->Res<u32>{
+        let exe=std::env::var_os("SystemRoot").map(std::path::PathBuf::from).ok_or("Нет папки Windows")?.join("System32/sc.exe");
+        let h=elevate(&exe,args)?;
+        let mut code=0;
+        if unsafe{WaitForSingleObject(h.0,30000)}!=0||unsafe{GetExitCodeProcess(h.0,&mut code)}==0{return Err("Нет ответа от диспетчера служб".into())}
+        Ok(code)
+    }
     pub fn start(file: &Path, args: &str) -> Res<u32> {
         let before = snapshot();
         if retained().is_some()
@@ -678,4 +685,25 @@ fn sample(args:&str)->String{parse(format!("start \"zapret: general\" /min \"%BI
 #[test] #[ignore="requires external zapret 1.10.3 fixture"] fn inventory(){let list=names(&dir());assert_eq!(list.len(),22);assert_eq!(list[0],"general")}
 #[cfg(windows)]
 #[test] #[ignore="requires external zapret 1.10.3 fixture"] fn all_commands(){let dir=dir();assert!(dir.exists());for name in names(&dir){let command=prepare(&dir,&name).unwrap_or_else(|e|panic!("{name}: {e}"));assert!(command.starts_with("--wf-"));assert!(!command.contains('%'));assert!(!command.contains("service.bat"));}}
+}
+
+
+#[cfg(windows)]
+pub(super) fn service(action:usize,strategy:&str)->Res<String>{
+ use super::wave_data::{SERVICE_ROOT,service_args,service_exit};
+ let mut params=String::new();
+ if matches!(action,7|8){
+ let root=Path::new(SERVICE_ROOT);
+ if !std::env::var_os("ProgramW6432").or_else(||std::env::var_os("ProgramFiles")).is_some_and(|p|Path::new(&p)==root.parent().unwrap()){
+ return Err("Нужен системный каталог C:\\Program Files".into())}
+ if !exe(root).exists(){return Err(format!("Нужна защищённая копия 1.10.3: {SERVICE_ROOT}"))}
+ for child in ["","bin","lists","utils"]{
+ let p=root.join(child);
+ if !p.canonicalize().is_ok_and(|v|v.to_string_lossy().trim_start_matches(r"\\?\").eq_ignore_ascii_case(p.to_string_lossy().trim_end_matches('\\'))){return Err("Папка службы недоступна или перенаправлена".into())}
+ }
+ params=prepare(root,strategy)?;
+ }
+ let args=service_args(action,&params).ok_or("Недопустимая операция службы")?;
+ service_exit(action,platform::control_service(&args)?)?;
+ Ok(match action{7=>"Установлена. Запустите службу или перезагрузите ПК.",8=>"Windows приняла запрос запуска службы",9=>"Windows приняла запрос остановки",_=>"Служба помечена для удаления"}.into())
 }

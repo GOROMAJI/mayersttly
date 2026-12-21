@@ -93,6 +93,10 @@ macro_rules! counters {
         }
         pub fn snapshot() -> Vec<(&'static str, u64)> {
             let mut data = vec![$((stringify!($name), values::$name.load(Relaxed))),+];
+            data.push(("profile_export_size_bytes", PROFILE_SIZE.load(Relaxed)));
+            data.push(("import_bookmarks_count", IMPORT_BOOKMARKS.load(Relaxed)));
+            data.push(("import_passwords_count", IMPORT_PASSWORDS.load(Relaxed)));
+            data.push(("import_errors_count", IMPORT_ERRORS.load(Relaxed)));
             data.push(("eco_mode_enabled", u64::from(ECO_WINDOWS.load(Relaxed)>0)));
             data.push(("auto_eco_setting", u64::from(AUTO_ECO.load(Relaxed))));
             data.push(("battery_state", if enabled() { SUPPLY.load(Relaxed) } else { 0 }));
@@ -189,6 +193,17 @@ counters!(
     resource_panel_drag_start_count,
     resource_panel_drag_complete_count,
     resource_panel_drag_cancel_count,
+    screenshot_count,
+    reader_mode_count,
+    password_generated_count, hibp_check_count,
+    note_created_count, note_deleted_count,
+    service_installed_count,
+    vertical_tabs_count,
+    split_view_count,
+    profile_export_count, profile_import_count, profile_import_errors_count,
+    loading_state_change_count, loading_started_count, loading_completed_count, loading_cancelled_count,
+    coding_tab_opened_count, terminal_command_count, terminal_error_count,
+    editor_file_opened_count, background_changed_count, palette_changed_count,
     command_palette_opened_count,
     command_palette_command_executed_count,
     command_palette_filter_count,
@@ -266,6 +281,7 @@ mod tests {
         drop(ActivationTimer::start());
         assert!(snapshot().contains(&("activation_count", 1)));
         assert!(snapshot().contains(&("refresh_full_count", 2)));
+        super::import_counters();
     }
 }
 
@@ -305,8 +321,86 @@ pub fn publish_theme(out:&mut serde_json::Value,name:&str,accent:&str,pixel:bool
  out["render_style_active"]=if pixel{"PixelArt"}else{"Smooth"}.into();
 }
 
+pub(crate) fn isolation(out: &mut serde_json::Value, active: bool, saved: bool, confirmed: bool) {
+    out["site_isolation_disabled"] = active.into();
+    out["site_isolation_pending"] = (saved != active).into();
+    out["site_isolation_confirmed"] = confirmed.into();
+}
+
 pub(crate) fn engine(out:&mut serde_json::Value,pending:super::resource_profiles::ProfileSettings){
     super::resource_profiles::engine_flags::active().publish(out,pending);
 }
 
 #[path="media_probe.rs"] pub(crate) mod media_probe;
+
+#[cfg(test)]
+mod isolation_tests {
+    #[test]
+    fn pending_in_both_directions() {
+        for active in [true,false] {
+            for saved in [true,false] {
+                let mut out=serde_json::json!({});
+                super::isolation(&mut out,active,saved,false);
+                assert_eq!(out["site_isolation_pending"],active!=saved);
+                assert_eq!(out["site_isolation_disabled"],active);
+                assert_eq!(out["site_isolation_confirmed"],false);
+            }
+        }
+    }
+    #[test]
+    fn confirmation_before_restart() {
+        let mut out=serde_json::json!({});
+        super::isolation(&mut out,false,true,true);
+        assert_eq!(out["site_isolation_confirmed"],true);
+        assert_eq!(out["site_isolation_pending"],true);
+        assert_eq!(out["site_isolation_disabled"],false);
+    }
+}
+
+pub(crate) fn update_status(out:&mut serde_json::Value,count:u64,version:Option<&str>,downloaded:bool,installed:bool,last:u64,skip:&str){
+    out["update_check_count"]=count.into();
+    out["update_available"]=version.is_some().into();
+    out["update_available_version"]=version.unwrap_or_default().into();
+    out["update_downloaded"]=downloaded.into();
+    out["update_installed"]=installed.into();
+    out["update_last_check"]=last.into();
+    out["update_skipped_version"]=skip.into();
+}
+
+#[cfg(test)]
+#[test]
+fn update_gauges() {
+    let mut out=serde_json::json!({});
+    update_status(&mut out,1,Some("0.23.0"),true,false,100,"0.22.0");
+    assert_eq!(out,serde_json::json!({"update_check_count":1,"update_available":true,"update_available_version":"0.23.0","update_downloaded":true,"update_installed":false,"update_last_check":100,"update_skipped_version":"0.22.0"}));
+    update_status(&mut out,0,None,false,true,100,"");
+    assert_eq!(out["update_available"],false);
+    assert_eq!(out["update_installed"],true);
+}
+
+static PROFILE_SIZE:AtomicU64=AtomicU64::new(0);
+pub(crate) fn profile_export(n:usize){
+    if enabled(){PROFILE_SIZE.store(n as u64,Relaxed);hit::profile_export_count();}
+}
+static IMPORT_BOOKMARKS: AtomicU64 = AtomicU64::new(0);
+static IMPORT_PASSWORDS: AtomicU64 = AtomicU64::new(0);
+static IMPORT_ERRORS: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn import_result(bookmarks: usize, passwords: usize, errors: usize) {
+    if enabled() {
+        IMPORT_BOOKMARKS.fetch_add(bookmarks as u64, Relaxed);
+        IMPORT_PASSWORDS.fetch_add(passwords as u64, Relaxed);
+        IMPORT_ERRORS.fetch_add(errors as u64, Relaxed);
+    }
+}
+#[cfg(test)]
+fn import_counters() {
+    let counts = || snapshot().into_iter()
+        .filter(|(k,_)| k.starts_with("import_")).collect::<std::collections::HashMap<_,_>>();
+    let before = counts();
+    import_result(2, 3, 1);
+    let after = counts();
+    for (name, n) in [("import_bookmarks_count",2),("import_passwords_count",3),("import_errors_count",1)] {
+        assert_eq!(after[name] - before[name], n);
+    }
+}

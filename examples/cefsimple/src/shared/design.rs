@@ -209,11 +209,14 @@ pub(super) fn paint(view: &View, prefs: &Preferences) {
 pub(super) fn apply_settings(s: &Shell) {
     let ui=&s.settings_ui;
     if let Some(panel)=&ui.panel { paint(&View::from(panel), &s.appearance);self::panel(&View::from(panel),&s.appearance); }
-    for (i,b) in ui.nav.iter().enumerate(){button(b,&s.appearance,i==ui.section);icon(s,Slot::Nav(i),b,[I::Palette,I::Tab,I::Search,I::Data,I::Download,I::Info,I::Shield,I::Key][i],i==ui.section,true);let text=CefString::from(&b.text()).to_string();b.set_accessible_name(Some(&CefString::from(format!("{text}{}",if i==ui.section{" · выбрано"}else{""}).as_str())));}
+    for (i,b) in ui.nav.iter().enumerate(){button(b,&s.appearance,i==ui.section);icon(s,Slot::Nav(i),b,[I::Palette,I::Tab,I::Search,I::Data,I::Download,I::Info,I::Shield,I::Key,I::Data][i],i==ui.section,true);let text=CefString::from(&b.text()).to_string();b.set_accessible_name(Some(&CefString::from(format!("{text}{}",if i==ui.section{" · выбрано"}else{""}).as_str())));}
     for (i,b) in ui.controls.iter().enumerate() {
         let selected=match b.id(){28=>s.appearance.theme.index()==0,29=>s.appearance.theme.index()==1,52=>s.appearance.mascots==0,46..=48=>s.appearance.mascots==(b.id()-45)as u8,49=>s.engine=="google",50=>s.engine=="yandex",7700=>s.engine=="duckduckgo",31=>s.appearance.decor,power_state::AUTO=>s.profile_settings.auto_eco_on_battery,lite_home::TOGGLE=>s.appearance.lite_home,_=>false};
         button(b,&s.appearance,selected);
         let glyph=match b.id(){28|29=>Some(I::Palette),41|4=>Some(I::Tab),49|50=>Some(I::Search),31=>Some(I::Data),_=>None};if let Some(name)=glyph{icon(s,Slot::Setting(i),b,name,selected,true);}
+        if b.id()==7902 {
+            label_text(b,if s.appearance.disable_site_isolation {"☑ Отключить site isolation"} else {"☐ Отключить site isolation"});
+        }
         if b.id() == power_state::AUTO {
             label_text(b, if s.profile_settings.auto_eco_on_battery { "☑ Авто Eco на батарее" } else { "☐ Авто Eco на батарее" });
         }
@@ -227,6 +230,20 @@ pub(super) fn apply_settings(s: &Shell) {
     }
     for (b,heading) in &ui.labels {
         b.set_font_list(Some(&CefString::from(if s.appearance.theme.pixel(){"Consolas, 14px"}else if *heading{"Segoe UI, 26px"}else{s.appearance.theme.font()})));
+        if b.id()==7903 {
+            let saved=s.appearance.disable_site_isolation;
+            let active=isolation_ui::active();
+            let text=match (active,saved) {
+                (true,true)=>"Site isolation отключён. Это снижает безопасность.",
+                (false,true)=>"После перезапуска изоляция ослабнет. Это снижает безопасность.",
+                (true,false)=>"Изоляция ослаблена до перезапуска. Перезапустите браузер.",
+                _=>"Изоляция разделяет сайты. Нажмите для просмотра рисков.",
+            };
+            label_text(b,text);
+            b.set_accessible_name(Some(&CefString::from(text)));
+            b.set_text_color(ButtonState::DISABLED,if active||saved {if s.appearance.theme.light() {0xffae1828} else {0xffff6767}} else {s.appearance.theme.muted()});
+            continue;
+        }
         b.set_text_color(ButtonState::DISABLED,if *heading{colors(&s.appearance).1}else{s.appearance.theme.muted()});
     }
 }
@@ -247,13 +264,19 @@ pub(super) fn settings_actions(s:&State,body:&Panel,items:&[(i32,&str)],controls
 pub(super) fn settings_section(s:&State,section:usize) {
     let body={let d=s.borrow();d.settings_ui.body.clone()};let Some(body)=body else{return};
     body.remove_all_child_views();let mut controls=vec![];let mut labels=vec![];
-    let titles=["Оформление","Новая вкладка","Поиск","Мои данные","Загрузки","О браузере","Данные сайтов","Пароли и импорт"];
-    let section=section.min(7);
+    let titles=["Оформление","Новая вкладка","Поиск","Мои данные","Загрузки","О браузере","Данные сайтов","Пароли и импорт","Профиль"];
+    let section=section.min(8);
     settings_label(s,&body,titles[section],true,&mut labels);
     match section {
         0=>{
             if !s.borrow().private {
                 settings_actions(s,&body,&[(power_state::AUTO,"Авто Eco на батарее")],&mut controls);
+            }
+            if !s.borrow().private {
+                settings_label(s,&body,"Агрессивная экономия памяти",false,&mut labels);
+                settings_actions(s,&body,&[(7902,"☐ Отключить site isolation")],&mut controls);
+                settings_label(s,&body,"Изоляция сайтов",false,&mut labels);
+                if let Some((b,_))=labels.last(){b.set_id(7903);}
             }
             settings_label(s,&body,"Цветовая тема браузера",false,&mut labels);
             settings_actions(s,&body,&[(28,"Тёмная тема"),(29,"Светлая тема"),(7606,"Тема…")],&mut controls);
@@ -290,6 +313,19 @@ pub(super) fn settings_section(s:&State,section:usize) {
             settings_actions(s,&body,&[(22,"Открыть загрузки")],&mut controls);
             settings_label(s,&body,"Активные загрузки можно отменить в боковой панели",false,&mut labels);
         },
+        8=>{
+            if s.borrow().private{
+                settings_label(s,&body,"Перенос доступен в обычном окне",false,&mut labels);
+            }else{
+                settings_label(s,&body,"Перенос профиля · ZIP",false,&mut labels);
+                settings_label(s,&body,"Закладки, вкладки, темы, параметры сети и ресурсов",false,&mut labels);
+                settings_label(s,&body,"Без истории, загрузок, паролей, cookies и данных сайтов",false,&mut labels);
+                settings_label(s,&body,"Параметры URL и фрагменты удаляются. Архив не зашифрован.",false,&mut labels);
+                settings_actions(s,&body,&[(7931,"Экспортировать профиль"),(7932,"Импортировать профиль")],&mut controls);
+                settings_label(s,&body,"После подтверждения закройте все окна и откройте браузер заново.",false,&mut labels);
+                settings_label(s,&body,"Местная история и загрузки сохранятся. Настройки Кодинга остаются на устройстве.",false,&mut labels);
+            }
+        },
         7=>{vault::settings(s,&body,&mut controls,&mut labels);},
         6=>{privacy::settings(s,&body,&mut controls,&mut labels);},
         _=>{
@@ -313,7 +349,7 @@ pub(super) fn mount_settings(s:&State){
     let mut config=box_settings(true);root.set_id(7698);config.between_child_spacing=24;
     let row=root.set_to_box_layout(Some(&config)).unwrap();
     let mut d=SettingsNav::new();let nav=panel_create(Some(&mut d)).unwrap();nav.set_to_box_layout(Some(&box_settings(false)));let mut buttons=vec![];
-    for (i,t) in ["Оформление","Новая вкладка","Поиск","Мои данные","Загрузки","О браузере","Данные сайтов","Пароли и импорт"].iter().enumerate(){let mut d=Control::new(s.clone(),if i==7{66}else if i==6{54}else{40+i as i32});let b=label_button_create(Some(&mut d),Some(&CefString::from(*t))).unwrap();b.set_id(if i==7{66}else if i==6{54}else{40+i as i32});b.set_accessible_name(Some(&CefString::from(*t)));nav.add_child_view(Some(&mut View::from(&b)));buttons.push(b);}
+    for (i,t) in ["Оформление","Новая вкладка","Поиск","Мои данные","Загрузки","О браузере","Данные сайтов","Пароли и импорт","Профиль"].iter().enumerate(){let mut d=Control::new(s.clone(),if i==8{7930}else if i==7{66}else if i==6{54}else{40+i as i32});let b=label_button_create(Some(&mut d),Some(&CefString::from(*t))).unwrap();b.set_id(if i==8{7930}else if i==7{66}else if i==6{54}else{40+i as i32});b.set_accessible_name(Some(&CefString::from(*t)));nav.add_child_view(Some(&mut View::from(&b)));buttons.push(b);}
     let mut d=SettingsBody::new();let body=panel_create(Some(&mut d)).unwrap();body.set_to_box_layout(Some(&box_settings(false)));
     root.add_child_view(Some(&mut View::from(&nav)));root.add_child_view(Some(&mut View::from(&body)));row.set_flex_for_view(Some(&mut View::from(&body)),1);
     content.add_child_view(Some(&mut View::from(&frame)));

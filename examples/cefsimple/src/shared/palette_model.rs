@@ -74,6 +74,13 @@ pub(super) fn catalog(game: bool, pinned: bool) -> Vec<Entry> {
         ("Полный экран    F11", "fullscreen", Action(12)),
         ("Бюджет памяти · задать лимит", "set memory budget ram", Action(super::memory_budget::FOCUS)),
         ("Переключить Eco Mode", "toggle eco mode экономия батарея", Action(super::power_state::TOGGLE)),
+        ("Скриншот страницы", "screenshot png", Action(9548)),
+        ("Скриншот области", "capture region", Action(9648)),
+        ("Режим чтения · Reader Mode", "article чтение", Action(9547)),
+        ("Заметки", "notes записать", Action(9553)),
+        ("Вертикальные вкладки", "vertical tabs слева", Action(9550)),
+        ("Разделить экран · Split View", "split две вкладки", Action(9549)),
+        ("Кодинг", "coding terminal editor терминал редактор", Action(9545)),
         ("Открыть группы", "tab groups", Action(super::group_data::OPEN)),
         ("Тема: Тёмная", "theme dark", Action(7600)),
         ("Тема: Светлая", "theme light", Action(7601)),
@@ -191,7 +198,7 @@ mod tests {
     }
     #[test]
     fn empty() {
-        assert_eq!(search("  ").len(), 34)
+        assert_eq!(search("  ").len(), catalog(false,false).len())
     }
     #[test]
     fn case() {
@@ -224,10 +231,10 @@ mod tests {
     fn limit() {
         let mut m = model();
         assert_eq!(m.visible(20), 0..15);
-        for _ in 0..33 {
+        for _ in 1..m.hits.len() {
             m.key(40);
         }
-        assert_eq!(m.visible(15), 30..34);
+        assert_eq!(m.visible(15), 30..m.hits.len());
         assert_eq!(m.key(13), Step::Run(Exit))
     }
     #[test]

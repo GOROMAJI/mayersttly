@@ -8,6 +8,7 @@ struct Model {
     buttons: Vec<LabelButton>,
     manual: bool,
     waiting: bool,
+    service:Option<std::sync::mpsc::Receiver<String>>,
     warning: String,
 }
 fn persist(s: &State, m: &mut Model, enabled: bool) {
@@ -25,6 +26,7 @@ fn persist(s: &State, m: &mut Model, enabled: bool) {
 fn refresh(s: &State, ui: &Ui) {
     let status = z::current();
     let mut m = ui.borrow_mut();
+    if let Some(rx)=&m.service && let Ok(result)=rx.try_recv(){m.warning=result;m.service=None;}
     if m.waiting && !status.busy {
         m.waiting = false;
         if status.error.is_empty() {
@@ -113,12 +115,21 @@ wrap_menu_model_delegate! {struct Choose{state:State,ui:Ui}impl MenuModelDelegat
  }
 }}
 wrap_button_delegate! {struct Tap{state:Weak<RefCell<Shell>>,ui:Weak<RefCell<Model>>,id:usize}
-impl ViewDelegate{fn preferred_size(&self,_v:Option<&mut View>)->Size{Size{width:if matches!(self.id,3|4){232}else{476},height:34}}}
+impl ViewDelegate{fn preferred_size(&self,_v:Option<&mut View>)->Size{Size{width:if matches!(self.id,3|4|7..=10){232}else{476},height:34}}}
 impl ButtonDelegate{fn on_button_pressed(&self,b:Option<&mut Button>){
  let(Some(s),Some(ui),Some(b))=(self.state.upgrade(),self.ui.upgrade(),b)else{return};
  let Some(w)=b.window()else{return};
  if self.id==6{let mut m=ui.borrow_mut();m.manual=!m.manual;drop(m);refresh(&s,&ui);return}
  let status=z::current();if status.busy{return}
+ if (7..=10).contains(&self.id){
+ let mut m=ui.borrow_mut();
+ if m.service.is_some(){return}
+ if status.pid.is_some(){m.warning="Сначала остановите ручной запуск".into();return}
+ let name=m.names.get(m.index).cloned().unwrap_or_default();
+ let action=self.id;
+ let (tx,rx)=std::sync::mpsc::channel();m.service=Some(rx);m.warning="Ожидание диспетчера служб…".into();
+ std::thread::spawn(move||{let _=tx.send(z::service(action,&name).unwrap_or_else(|e|e));});return
+ }
  match self.id{
  1 if status.pid.is_none()=>{
  let mut del=Choose::new(s.clone(),ui.clone());
@@ -134,7 +145,7 @@ impl ButtonDelegate{fn on_button_pressed(&self,b:Option<&mut Button>){
  }
 }}}
 wrap_window_delegate! {struct Dialog{state:State,ui:Ui}
-impl ViewDelegate{fn preferred_size(&self,_v:Option<&mut View>)->Size{Size{width:520,height:442}}}
+impl ViewDelegate{fn preferred_size(&self,_v:Option<&mut View>)->Size{Size{width:520,height:586}}}
 impl PanelDelegate{}
 impl WindowDelegate{
  fn parent_window(&self,_w:Option<&mut Window>,menu:Option<&mut i32>,activate:Option<&mut i32>)->Option<Window>{
@@ -153,7 +164,7 @@ impl WindowDelegate{
  let add=|bar:&Panel,id:usize,t:&str|{
  let mut handler=Tap::new(Shared::downgrade(&self.state),Shared::downgrade(&self.ui),id);
  let b=label_button_create(Some(&mut handler),Some(&CefString::from(t))).unwrap();
- design::button(&b,&p,id==3);b.set_enabled(matches!(id,1|3|4|6).into());
+ design::button(&b,&p,id==3);b.set_enabled(matches!(id,1|3|4|6|7..=10).into());
  bar.add_child_view(Some(&mut View::from(&b)));self.ui.borrow_mut().buttons.push(b);
  };
  add(&row(),0,"zapret  /  Стратегия WinWS");
@@ -163,6 +174,9 @@ impl WindowDelegate{
  add(&row(),0,"WinDivert перехватывает трафик всего компьютера.");
  add(&row(),0,"Подтверждайте запуск только для доверенного архива.");
  add(&row(),6,"Проверить вручную");
+ add(&row(),0,"Служба Windows · автозапуск для всего ПК · UAC");
+ let svc=row();add(&svc,7,"Установить как службу");add(&svc,10,"Удалить службу");
+ let manage=row();add(&manage,8,"Запустить службу");add(&manage,9,"Остановить службу");
  refresh(&self.state,&self.ui);schedule(&self.state,&self.ui);w.show();
  }
 }}
