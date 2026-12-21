@@ -80,6 +80,7 @@ pub(super) fn catalog(game: bool, pinned: bool) -> Vec<Entry> {
         ("Заметки", "notes записать", Action(9553)),
         ("Вертикальные вкладки", "vertical tabs слева", Action(9550)),
         ("Разделить экран · Split View", "split две вкладки", Action(9549)),
+        ("Перевести выделенное", "translate перевод EN RU", Action(9551)),
         ("Кодинг", "coding terminal editor терминал редактор", Action(9545)),
         ("Открыть группы", "tab groups", Action(super::group_data::OPEN)),
         ("Тема: Тёмная", "theme dark", Action(7600)),

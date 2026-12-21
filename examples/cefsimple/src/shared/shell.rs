@@ -62,6 +62,11 @@ pub(super) fn finish_import(){profile_ui::finish();}
 #[path="notes.rs"] mod notes;
 
 #[path="wave_data.rs"] mod wave_data;
+#[path="extras.rs"] mod extras;
+#[path="quick_tools.rs"] mod quick_tools;
+#[path="extensions.rs"] mod extensions;
+#[path="extension_model.rs"] mod extension_model;
+#[path="hibp_net.rs"] mod web_get;
 #[path="wave.rs"] mod wave;
 #[path="coding.rs"] mod coding;
 #[path="game_control.rs"]
@@ -162,6 +167,7 @@ pub(super) struct Shell {
     clear_window: Option<Window>,
 
     address: Option<Textfield>,
+    extensions:Vec<extension_model::Extension>,
     updates: update_ui::Updater,
     controls: Vec<LabelButton>,
     tabs: Vec<Tab>,
@@ -1456,11 +1462,14 @@ fn action(s: &State, command: i32) {
             let next=search_engine::next(&s.borrow().engine);
             set_engine(s,next);
         }
+        7960|7961|7970..=7981=>extensions::action(s,command),
         7930=>design::settings_section(s,8),
         7931|7932=>profile_ui::action(s,command==7931),
         7920=>update_ui::open(s),
         7902=>isolation_ui::open(s),
         7900=>proxy_ui::open(s),
+        extras::TOOL=>{diagnostics::hit::toolbar_zapret_click_count();zapret_ui::open(s)},
+        9551=>quick_tools::translate(s),
         7901=>zapret_ui::open(s),
         7800=>media_diagnostics::open(s),
         7700=>set_engine(s,"duckduckgo"),
@@ -1516,7 +1525,7 @@ fn action(s: &State, command: i32) {
 }
 // Let the native button callback unwind before its tab/button can be destroyed.
 wrap_task! {struct DeferredControlTask{state:Weak<RefCell<Shell>>,command:i32}impl Task{fn execute(&self){if let Some(state)=self.state.upgrade(){action(&state,self.command);}}}}
-wrap_button_delegate! {struct Control{state:State,command:i32} impl ViewDelegate{fn preferred_size(&self,_view:Option<&mut View>)->Size{Size{width:if self.command==65{88}else if self.command==0{1}else if self.command==5{104}else if self.command==36{24}else if (20..=22).contains(&self.command){104}else if self.command<0&&(-self.command)%2==0{130+2*self.state.try_borrow().map(|d|d.appearance.theme.density.delta()).unwrap_or(0)}else if self.command<0{24}else if self.command==24{150}else if self.command==27{84}else if (28..=35).contains(&self.command){210}else if (20..=26).contains(&self.command){64}else if self.command>=4000{90}else{48},height:if self.command==0{38}else{30}}}fn maximum_size(&self,_v:Option<&mut View>)->Size{if self.command<0&&(-self.command)%2==0{Size{width:220,height:34}}else{Size::default()}}} impl ButtonDelegate{fn on_button_pressed(&self,_button:Option<&mut Button>){if matches!(self.command,21|22) && _button.is_some_and(|b|b.id()==self.command)
+wrap_button_delegate! {struct Control{state:State,command:i32} impl ViewDelegate{fn preferred_size(&self,_view:Option<&mut View>)->Size{Size{width:if self.command==extras::TOOL{44}else if self.command==65{88}else if self.command==0{1}else if self.command==5{104}else if self.command==36{24}else if (20..=22).contains(&self.command){104}else if self.command<0&&(-self.command)%2==0{130+2*self.state.try_borrow().map(|d|d.appearance.theme.density.delta()).unwrap_or(0)}else if self.command<0{24}else if self.command==24{150}else if self.command==27{84}else if (28..=35).contains(&self.command){210}else if (20..=26).contains(&self.command){64}else if self.command>=4000{90}else{48},height:if self.command==0{38}else{30}}}fn maximum_size(&self,_v:Option<&mut View>)->Size{if self.command<0&&(-self.command)%2==0{Size{width:220,height:34}}else{Size::default()}}} impl ButtonDelegate{fn on_button_pressed(&self,_button:Option<&mut Button>){if matches!(self.command,21|22) && _button.is_some_and(|b|b.id()==self.command)
     && library::toggle_close(&self.state,self.command) { return; }
 if self.command==36||self.command>=4000||(self.command<0&&(-self.command)%2==1){let mut task=DeferredControlTask::new(Shared::downgrade(&self.state),self.command);post_task(ThreadId::UI,Some(&mut task));}else{action(&self.state,self.command);}}}}
 wrap_textfield_delegate! {struct Address{state:State} impl ViewDelegate{} impl TextfieldDelegate{fn on_key_event(&self,textfield:Option<&mut Textfield>,event:Option<&KeyEvent>)->i32{if let(Some(a),Some(e))=(textfield,event){if e.type_==KeyEventType::RAWKEYDOWN && e.windows_key_code==13{navigate(&self.state,&CefString::from(&a.text()).to_string());return 1}}0}}}
@@ -1607,6 +1616,7 @@ fn on_load_end(&self,browser:Option<&mut Browser>,frame:Option<&mut Frame>,statu
     let (Some(b),Some(f))=(browser,frame) else{return};
     if f.is_main()==0{return}
     if self.state.borrow().probe.watched.contains(&self.id){media_diagnostics::status(&self.state,self.id,&CefString::from(&f.url()).to_string(),status);}
+    if (200..400).contains(&status){extensions::inject(&self.state,b,f);}
     scroll::end(&self.state,self.id,b,f,status);
     let mode = self.state.borrow().energy.mode;
     game_control::send(f,mode);
@@ -1857,7 +1867,7 @@ wrap_window_delegate! {struct MainWindow{state:State,initial:Vec<SavedTab>,selec
             for(c,text)in [(11,"‹"),(10,"›")]{let mut d=Control::new(self.state.clone(),c);let b=label_button_create(Some(&mut d),Some(&CefString::from(text))).unwrap();b.set_id(c);b.set_accessible_name(Some(&CefString::from(if c==11{"Предыдущая вкладка"}else{"Следующая вкладка"})));bars[0].add_child_view(Some(&mut View::from(&b)));self.state.borrow_mut().controls.push(b);}
             let mut spacer_delegate=Bar::new(0);let spacer=panel_create(Some(&mut spacer_delegate)).unwrap();rail.add_child_view(Some(&mut View::from(&spacer)));if let Some(l)=rail.get_layout().and_then(|l|l.as_box_layout()){l.set_flex_for_view(Some(&mut View::from(&spacer)),1);}
             let mut d=Control::new(self.state.clone(),27);let settings=label_button_create(Some(&mut d),Some(&CefString::from("⚙"))).unwrap();settings.set_id(27);settings.set_accessible_name(Some(&CefString::from("Настройки")));rail.add_child_view(Some(&mut View::from(&settings)));self.state.borrow_mut().controls.push(settings);
-            update_ui::install(&self.state,&bars[1]);
+            quick_tools::install(&self.state,&bars[1]);update_ui::install(&self.state,&bars[1]);
             for(c,text,name)in [(22,"↓","Загрузки"),(37,"☰","Меню браузера")]{let mut d=Control::new(self.state.clone(),c);let b=label_button_create(Some(&mut d),Some(&CefString::from(text))).unwrap();b.set_id(c);b.set_accessible_name(Some(&CefString::from(name)));bars[1].add_child_view(Some(&mut View::from(&b)));self.state.borrow_mut().controls.push(b);}
             if self.state.borrow().private{let mut d=Control::new(self.state.clone(),65);let b=label_button_create(Some(&mut d),Some(&CefString::from("Приватно"))).unwrap();b.set_enabled(0);b.set_accessible_name(Some(&CefString::from("Приватное окно: данные сессии не сохраняются")));bars[0].add_child_view(Some(&mut View::from(&b)));self.state.borrow_mut().controls.push(b);}
             let mut notice_delegate=Control::new(self.state.clone(),0);let notice=label_button_create(Some(&mut notice_delegate),Some(&CefString::from(""))).unwrap();notice.set_enabled(0);w.add_child_view(Some(&mut View::from(&notice)));self.state.borrow_mut().notice=Some(notice);
@@ -1957,7 +1967,9 @@ fn open_window(profile:PathBuf,appearance:design::Preferences,engine:String,home
     resources.set_budget_policy(profile_settings.memory_budget_mb.policy());
     if !private { diagnostics::budget(profile_settings.memory_budget_mb.mb(),resources.effective_policy()); }
     if !private { diagnostics::profile_active(resource_profile as u64); }
+    let extensions=extensions::restore(&profile,private);
     let state = Shared::new(RefCell::new(Shell {
+        extensions,
         updates: Default::default(),
         palette: None,
         vertical:None, split:None,last_tab:None,

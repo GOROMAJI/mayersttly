@@ -2,7 +2,7 @@ param([Parameter(Mandatory)][string]$Runtime, [Parameter(Mandatory)][string]$Ver
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $target = (Resolve-Path -LiteralPath $Runtime).Path
-$files = @('docs/EXTENSIONS.md','docs/SYNC.md',"docs/RELEASE-$Version.md",
+$files = @('docs/EXTENSIONS.md','docs/SYNC.md',"docs/RELEASE-$Version.md",'docs/FEATURES-0.23.1.md','docs/SIGNING.md',
     'skills/README.md','skills/mayersttly-extension-dev.md','skills/mayersttly-theme-dev.md',
     'skills/mayersttly-profile-sync.md','skills/mayersttly-zapret-strategy.md')
 $base = "https://github.com/GOROMAJI/mayersttly/blob/v$Version/"

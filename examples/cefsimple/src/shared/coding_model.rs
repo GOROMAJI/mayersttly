@@ -1,4 +1,6 @@
 use super::diagnostics;
+#[path = "runner.rs"]
+mod runner;
 use serde_json::{Value, json};
 use std::{
     io::Read,
@@ -39,7 +41,7 @@ fn execute(
 ) -> std::io::Result<Value> {
     let root = PathBuf::from(std::env::var_os("SystemRoot").unwrap_or("C:\\Windows".into()))
         .join("System32");
-    let mut c = if shell == "cmd" {
+    let c = if shell == "cmd" {
         let mut c = Command::new(root.join("cmd.exe"));
         c.args(["/d", "/s", "/c"])
             .raw_arg(format!("\"chcp 65001 >nul & {line}\""));
@@ -52,6 +54,16 @@ fn execute(
             ));
         c
     };
+    run_child(c, cwd, &stop)
+}
+fn run_child(
+    mut c: Command,
+    cwd: &std::path::Path,
+    stop: &mpsc::Receiver<()>,
+) -> std::io::Result<Value> {
+    if stop.try_recv() != Err(mpsc::TryRecvError::Empty) {
+        return Ok(json!({"code":-1}));
+    }
     let mut child = c
         .current_dir(cwd)
         .creation_flags(0x08000000)
@@ -83,6 +95,8 @@ fn execute(
 }
 #[derive(Default)]
 pub(super) struct Session {
+    pub(super) saved: Vec<PathBuf>,
+    pub(super) script: bool,
     pub(super) accepted: bool,
     pub(super) cwd: PathBuf,
     pub(super) history: Vec<String>,
@@ -118,8 +132,42 @@ impl Session {
                         Err(_) => json!({"code":-1,"err":"Ошибка процесса"}),
                     };
                     self.job = None;
+                    if std::mem::take(&mut self.script) && res["code"] != 0 {
+                        diagnostics::hit::coding_run_errors_count();
+                    }
                     return self.finish(res);
                 }
+            }
+            "script" if self.accepted && self.job.is_none() => {
+                let Some(path) = v["id"]
+                    .as_u64()
+                    .and_then(|i| self.saved.get(i as usize))
+                    .cloned()
+                else {
+                    return json!({"err":"Сохраните файл"});
+                };
+                let Some(app) = runner::program(&path) else {
+                    diagnostics::hit::coding_run_errors_count();
+                    return json!({"err":"Язык не определён"});
+                };
+                diagnostics::hit::coding_run_count();
+                if app == "html" {
+                    return match url::Url::from_file_path(path) {
+                        Ok(u) => json!({"page":u.as_str()}),
+                        Err(_) => json!({"err":"Недопустимый путь"}),
+                    };
+                }
+                let (tx, rx) = mpsc::channel();
+                let (stop, cancel) = mpsc::channel();
+                self.job = Some((rx, stop));
+                self.script = true;
+                std::thread::spawn(move || {
+                    let _ = tx.send(
+                        runner::start(path, cancel)
+                            .unwrap_or_else(|e| json!({"code":-1,"err":format!("{app} · {e}")})),
+                    );
+                });
+                return json!({"busy":true});
             }
             "run" if self.accepted && self.job.is_none() => {
                 let line = v["line"].as_str().unwrap_or("").trim();

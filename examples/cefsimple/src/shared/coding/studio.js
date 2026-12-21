@@ -117,7 +117,7 @@ $('save').onclick=async()=>{
  const result=rpc('save',{name:f.name,text})
  if(result.cancel)return
  if(!result.name)throw Error(result.err||'Не удалось сохранить')
- f.name=result.name;f.dirty=doc!==(active===f?view.state:f.state).doc;tabs();status('Сохранено · '+h.name)
+ f.ticket=result.id;f.name=result.name;f.dirty=doc!==(active===f?view.state:f.state).doc;tabs();status('Сохранено · '+f.name)
  }catch(e){failure(e)}
 }
 window.addEventListener('keydown',e=>{if(e.ctrlKey&&['KeyS','KeyO'].includes(e.code)){e.preventDefault();$(e.code==='KeyS'?'save':'open').click()}})
@@ -126,23 +126,29 @@ create('hello.js','// MayerSttly · Ctrl+Space для подсказок\nfuncti
 const input=$('cmd'),out=$('out')
 let accepted=false,history=[],idx=0
 function print(s){out.textContent=(out.textContent+'\n'+s).slice(-300000);out.scrollTop=out.scrollHeight}
-$('no').onclick=()=>$('accept').close()
-$('yes').onclick=()=>{$('accept').close();accepted=true;rpc('accept');run()}
+let pending=null
+$('no').onclick=()=>{$('accept').close();pending=null}
+$('script').onclick=()=>{
+ if(input.disabled)return
+ if(active.dirty||active.ticket==null){status('Сохраните файл через Ctrl+S перед запуском');print('Сохраните файл через Ctrl+S перед запуском');return}
+ run(active)
+}
+$('yes').onclick=()=>{$('accept').close();accepted=true;rpc('accept');run(pending);pending=null}
 $('clear').onclick=()=>out.textContent=''
 $('copy').onclick=async()=>{try{await navigator.clipboard.writeText(out.textContent);status('Вывод скопирован')}catch{getSelection().selectAllChildren(out);document.execCommand('copy')}}
 $('stop').onclick=()=>rpc('stop')
-async function run(){
- const line=input.value.trim();if(!line||input.disabled)return
- if(!accepted){$('accept').showModal();return}
+async function run(file=null){
+ const line=file?'▶ '+file.name:input.value.trim();if(!line||input.disabled)return
+ if(!accepted){pending=file;$('accept').showModal();return}
  input.disabled=true;$('stop').hidden=false;print('❯ '+line)
- try{let r=rpc('run',{line,shell:config.shell});history=rpc('history');idx=history.length;input.value=''
+ try{let r=file?rpc('script',{id:file.ticket}):rpc('run',{line,shell:config.shell});if(!file){history=rpc('history');idx=history.length;input.value=''}
  while(r.busy){await new Promise(ok=>setTimeout(ok,140));r=rpc('poll')}
  if(r.clear)out.textContent=''
  if(r.cwd)$('cwd').textContent=r.cwd
  if(r.out)print(r.out.trimEnd());if(r.err)print(r.err.trimEnd());if(r.code)print('Код выхода · '+r.code)
  }finally{input.disabled=false;$('stop').hidden=true;input.focus()}
 }
-$('run').onclick=run;input.onkeydown=e=>{
+$('run').onclick=()=>run();input.onkeydown=e=>{
  if(e.key==='Enter')run()
  if(['ArrowUp','ArrowDown'].includes(e.key)){e.preventDefault();idx=Math.max(0,Math.min(history.length,idx+(e.key==='ArrowUp'?-1:1)));input.value=history[idx]||''}
 }

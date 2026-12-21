@@ -37,19 +37,24 @@ wrap_life_span_handler! {struct Life{} impl LifeSpanHandler{
 fn on_before_popup(&self,_b:Option<&mut Browser>,_f:Option<&mut Frame>,_p:i32,_t:Option<&CefString>,_n:Option<&CefString>,_d:WindowOpenDisposition,_u:i32,_a:Option<&PopupFeatures>,_i:Option<&mut WindowInfo>,_c:Option<&mut Option<Client>>,_s:Option<&mut BrowserSettings>,_e:Option<&mut Option<DictionaryValue>>,_j:Option<&mut i32>)->i32{1}
 }}
 type SharedSession = Arc<Mutex<Session>>;
-wrap_jsdialog_handler! {struct Bridge{session:SharedSession}impl JsdialogHandler{
+wrap_jsdialog_handler! {struct Bridge{session:SharedSession,state:State}impl JsdialogHandler{
  fn on_jsdialog(&self,b:Option<&mut Browser>,o:Option<&CefString>,kind:JsdialogType,msg:Option<&CefString>,data:Option<&CefString>,cb:Option<&mut JsdialogCallback>,_s:Option<&mut i32>)->i32{
  if kind!=JsdialogType::PROMPT||!msg.is_some_and(|m|m.to_string()=="studio45"){return 0}
  let owner=b.as_deref().and_then(|b|b.host()).map(|h|h.window_handle().0 as *mut std::ffi::c_void).unwrap_or(std::ptr::null_mut());
  let frame=b.and_then(|b|b.main_frame()).map(|f|CefString::from(&f.url()).to_string()).unwrap_or_default();
  let origin=o.map(|o|o.to_string()).unwrap_or_default();
  if let Some(cb)=cb{
- let value=data.map(|s|s.to_string()).filter(|s|s.len()<=104857600&&trusted(&origin,&frame)).and_then(|s|serde_json::from_str::<serde_json::Value>(&s).ok()).map(|v|if v["op"]=="save"{save(owner,&v)}else{self.session.lock().unwrap().dispatch(v)});
- if let Some(v)=value{cb.cont(1,Some(&CefString::from(v.to_string().as_str())))}else{cb.cont(0,None)}}
+ let value=data.map(|s|s.to_string()).filter(|s|s.len()<=104857600&&trusted(&origin,&frame)).and_then(|s|serde_json::from_str::<serde_json::Value>(&s).ok()).map(|v|if v["op"]=="save"{save(owner,&v,&self.session)}else{self.session.lock().unwrap().dispatch(v)});
+ if let Some(mut v)=value{
+ if let Some(page)=v["page"].as_str(){
+ if self.state.borrow().tabs.len()>=32{v=serde_json::json!({"err":"Лимит вкладок"});diagnostics::hit::coding_run_errors_count();}
+ else{let mut task=Preview::new(self.state.clone(),page.to_owned());post_task(ThreadId::UI,Some(&mut task));v=serde_json::json!({"out":"Открыто в новой вкладке"});}
+ }
+ cb.cont(1,Some(&CefString::from(v.to_string().as_str())))}else{cb.cont(0,None)}}
  1}
 }}
-wrap_client! {struct Studio{session:SharedSession}impl Client{
- fn jsdialog_handler(&self)->Option<JsdialogHandler>{Some(Bridge::new(self.session.clone()))}
+wrap_client! {struct Studio{session:SharedSession,state:State}impl Client{
+ fn jsdialog_handler(&self)->Option<JsdialogHandler>{Some(Bridge::new(self.session.clone(),self.state.clone()))}
  fn request_handler(&self)->Option<RequestHandler>{Some(Guard::new())}
  fn life_span_handler(&self)->Option<LifeSpanHandler>{Some(Life::new())}
 }}
@@ -63,7 +68,7 @@ wrap_window_delegate! {struct Panel45{state:State}impl ViewDelegate{}impl PanelD
  }
  fn on_window_created(&self,w:Option<&mut Window>){
  let Some(w)=w else{return};let mut ctx=self.state.borrow().context.clone();
- let mut c=Studio::new(Arc::new(Mutex::new(Session{cwd:std::env::var_os("USERPROFILE").map(PathBuf::from).unwrap_or_else(||PathBuf::from("C:\\")),..Default::default()})));
+ let mut c=Studio::new(Arc::new(Mutex::new(Session{cwd:std::env::var_os("USERPROFILE").map(PathBuf::from).unwrap_or_else(||PathBuf::from("C:\\")),..Default::default()})),self.state.clone());
  let mut style=ViewStyle::new();
  let Some(view)=browser_view_create(Some(&mut c),Some(&CefString::from(URL)),Some(&BrowserSettings::default()),None,ctx.as_mut(),Some(&mut style))else{w.close();return};
  self.state.borrow_mut().coding=Some(w.clone());w.set_title(Some(&CefString::from("Кодинг · MayerSttly")));w.set_to_fill_layout();w.add_child_view(Some(&mut View::from(&view)));w.center_window(Some(&Size{width:1140,height:760}));w.show();view.request_focus();diagnostics::hit::coding_tab_opened_count();
@@ -88,7 +93,10 @@ pub(super) fn close(s: &State) {
 
 // The renderer supplies only text and a suggested leaf. The destination
 // always comes from the owner's native Save As dialog.
-fn save(owner: *mut std::ffi::c_void, v: &serde_json::Value) -> serde_json::Value {
+wrap_task!{struct Preview{state:State,url:String}impl Task{fn execute(&self){
+ if !self.state.borrow().closing{super::new_tab(&self.state,super::SavedTab{url:self.url.clone(),title:"HTML".into(),group_id:None,pinned:false},true)}
+}}}
+fn save(owner: *mut std::ffi::c_void, v: &serde_json::Value,session:&SharedSession) -> serde_json::Value {
     use serde_json::json;
     use windows_sys::Win32::UI::Controls::Dialogs::*;
     let Some(text) = v["text"].as_str().filter(|s| s.len() <= 16 * 1024 * 1024) else {
@@ -130,7 +138,7 @@ fn save(owner: *mut std::ffi::c_void, v: &serde_json::Value) -> serde_json::Valu
     let end = file.iter().position(|x| *x == 0).unwrap_or(file.len());
     let path = PathBuf::from(std::ffi::OsString::from_wide(&file[..end]));
     match model::write_document(&path, text) {
-        Ok(()) => json!({"name":path.file_name().unwrap_or_default().to_string_lossy()}),
+        Ok(()) => {let mut s=session.lock().unwrap();let id=s.saved.len();s.saved.push(path.clone());json!({"id":id,"name":path.file_name().unwrap_or_default().to_string_lossy()})},
         Err(e) => json!({"err":e.to_string()}),
     }
 }

@@ -714,7 +714,7 @@ fn import_summary_distinguishes_errors() {
 }
 
 
-#[path="hibp_net.rs"]mod hibp_net;
+use super::web_get as hibp_net;
 wrap_button_delegate!{struct MakeSecret{length:Textfield,output:Textfield,mode:Shared<std::cell::Cell<usize>>,toggle:bool}impl ViewDelegate{fn preferred_size(&self,_v:Option<&mut View>)->Size{Size{width:218,height:32}}}impl ButtonDelegate{
  fn on_button_pressed(&self,b:Option<&mut Button>){
  if self.toggle{let n=(self.mode.get()+1)%4;self.mode.set(n);if let Some(b)=b.and_then(|b|b.as_label_button()){label_text(&b,SETS[n])}return}

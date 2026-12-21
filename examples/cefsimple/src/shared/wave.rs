@@ -42,11 +42,14 @@ wrap_task! {struct Timeout{key:(i32,i32)}impl Task{fn execute(&self){let pending
 pub(super) fn detach(id: i32) {
     CALLS.with(|c| c.borrow_mut().retain(|(bid, _), _| *bid != id));
 }
-fn call(s: &State, method: &str, params: Json, done: impl FnOnce(&State, Json) + 'static) {
+pub(super) fn call(s: &State, method: &str, params: Json, done: impl FnOnce(&State, Json) + 'static) {
     let Some(b) = current(s) else {
         notify(s, "Откройте веб-страницу");
         return;
     };
+    for_browser(s,b,method,params,done)
+}
+pub(super) fn for_browser(s:&State,b:Browser,method:&str,params:Json,done:impl FnOnce(&State,Json)+'static){
     let Some(h) = b.host() else { return };
     let mut observer = Observer::new();
     let Some(reg) = h.add_dev_tools_message_observer(Some(&mut observer)) else {

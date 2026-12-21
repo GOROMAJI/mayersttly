@@ -136,3 +136,5 @@ use resource_profiles::ProfileSettings;
 #[path="../../examples/cefsimple/src/shared/loading_model.rs"] mod loading_model;
 
 #[path="../../examples/cefsimple/src/shared/wave_data.rs"] mod wave_data;
+#[path="../../examples/cefsimple/src/shared/extras.rs"] mod extras;
+#[path="../../examples/cefsimple/src/shared/extension_model.rs"] mod extension_model;
